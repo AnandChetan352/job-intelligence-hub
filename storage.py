@@ -19,7 +19,7 @@ JOB_COLUMNS = [
     "visa_sponsorship", "skills", "salary_status", "salary_source", "original_salary",
     "posted_currency", "fx_rate_to_inr", "min_inr_annual", "max_inr_annual",
     "est_annual_inr", "est_monthly_inr", "est_lpa", "date_posted", "expiry_date",
-    "job_url", "apply_url", "description", "also_listed_on", "sources_count",
+    "job_url", "apply_url", "description", "relevance", "also_listed_on", "sources_count",
 ]
 
 
@@ -62,7 +62,7 @@ def init_db(engine: Engine | None = None) -> None:
                 min_inr_annual REAL, max_inr_annual REAL,
                 est_annual_inr REAL, est_monthly_inr REAL, est_lpa REAL,
                 date_posted TEXT, expiry_date TEXT,
-                job_url TEXT, apply_url TEXT, description TEXT,
+                job_url TEXT, apply_url TEXT, description TEXT, relevance TEXT,
                 also_listed_on TEXT, sources_count INTEGER,
                 first_seen_utc TEXT, last_seen_utc TEXT,
                 app_status TEXT DEFAULT 'New', notes TEXT DEFAULT ''
@@ -71,6 +71,14 @@ def init_db(engine: Engine | None = None) -> None:
         ))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_salary ON jobs(salary_status)"))
+        # Lightweight migration for DBs created before the relevance column existed.
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS relevance TEXT"))
+        else:
+            try:
+                conn.execute(text("ALTER TABLE jobs ADD COLUMN relevance TEXT"))
+            except Exception:
+                pass  # column already exists
 
 
 def _clean(v):

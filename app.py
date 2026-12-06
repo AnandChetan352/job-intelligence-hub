@@ -373,7 +373,11 @@ tab_explore, tab_tracker, tab_analytics, tab_health = st.tabs(
 # TAB 1: EXPLORE — filter bar + job cards
 # ------------------------------------------
 with tab_explore:
-    f1, f2, f3, f4 = st.columns([2, 2, 2, 2])
+    f1, f2, f3, f4, f5r = st.columns([2, 2, 2, 2, 1.6])
+    rel_values = sorted(df["relevance"].fillna("Medium").unique()) if "relevance" in df else ["High", "Medium", "Low"]
+    rel_default = [r for r in ("High", "Medium") if r in rel_values] or rel_values
+    sel_relevance = f5r.multiselect("Relevance", rel_values, default=rel_default,
+                                    help="High = term in title, Medium = in tags/company, Low = only in description")
     sel_sal_status = f1.multiselect("Salary match", sorted(df["salary_status"].unique()), default=sorted(df["salary_status"].unique()))
     sel_work_modes = f2.multiselect("Work mode", sorted(df["work_mode"].unique()), default=sorted(df["work_mode"].unique()))
     sel_seniority = f3.multiselect("Seniority", sorted(df["seniority"].unique()), default=sorted(df["seniority"].unique()))
@@ -385,8 +389,10 @@ with tab_explore:
     only_disclosed = f7.checkbox("Salary disclosed only", value=False)
     only_new = f8.checkbox("New only", value=False)
 
+    rel_series = df["relevance"].fillna("Medium") if "relevance" in df else pd.Series("Medium", index=df.index)
     filtered = df[
-        df["salary_status"].isin(sel_sal_status)
+        rel_series.isin(sel_relevance)
+        & df["salary_status"].isin(sel_sal_status)
         & df["work_mode"].isin(sel_work_modes)
         & df["seniority"].isin(sel_seniority)
         & df["source"].isin(sel_sources)
@@ -424,6 +430,8 @@ with tab_explore:
                 st.markdown(tag_pills(row.get("skills", ""), 6), unsafe_allow_html=True)
             with mid:
                 st.caption(f"Board: **{row['source']}**" + (f" (+{row['sources_count']-1})" if row.get('sources_count', 1) > 1 else ""))
+                if row.get("relevance"):
+                    st.caption(f"Match: **{row['relevance']}**")
                 st.caption(f"Posted: **{str(row.get('date_posted', ''))[:10] or '—'}**")
                 if str(row.get("app_status")) != "New":
                     st.caption(f"Status: **{row['app_status']}**")

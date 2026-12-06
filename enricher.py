@@ -393,6 +393,7 @@ def enrich_and_deduplicate(
                 "job_url": job_url,
                 "apply_url": apply_url,
                 "description": desc_text,
+                "relevance": str(job.get("relevance") or "Medium"),
                 "also_listed_on": "",
                 "sources_count": 1,
             }

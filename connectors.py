@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import time
 from typing import Any
-import random 
+import random
+import re
 import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
@@ -380,6 +381,53 @@ def _fetch_arbeitnow(search_terms: list[str], remote_only: bool, results_per_que
         return [], ConnectorHealth("arbeitnow", "ERROR", 0, round(time.perf_counter() - t0, 2), str(exc))
 
 
+def _relevance_tier(row: dict[str, Any], search_terms: list[str]) -> str:
+    """
+    Score how well a returned job actually matches the user's query.
+
+    Boards do fuzzy/semantic search and the public APIs substring-match the
+    whole description, so irrelevant rows slip through. Tiers:
+      High   - term appears in the job title (what the user searched for)
+      Medium - term appears in tags/skills/company fields
+      Low    - term only appears somewhere in the description body
+      None   - no trace of the term anywhere -> dropped
+    """
+    title = str(row.get("title") or "").lower()
+    tags_blob = " ".join(str(t) for t in (row.get("tags") or [])).lower()
+    company_blob = f"{row.get('company') or ''} {row.get('company_industry') or ''}".lower()
+    desc = str(row.get("description") or "")[:6000].lower()
+
+    for term in search_terms:
+        t = term.strip().lower()
+        if not t:
+            continue
+        if t in title:
+            return "High"
+        if t in tags_blob or t in company_blob:
+            return "Medium"
+        if t in desc:
+            return "Low"
+        # Token fallback: multi-word queries like "Product Manager" may appear
+        # reordered in titles ("Manager, Product").
+        toks = [w for w in re.findall(r"[a-z0-9#.+]+", t) if len(w) > 2]
+        if toks and all(tok in title for tok in toks):
+            return "High"
+    return "None"
+
+
+def _apply_relevance_filter(
+    rows: list[dict[str, Any]], search_terms: list[str]
+) -> list[dict[str, Any]]:
+    kept = []
+    for row in rows:
+        tier = _relevance_tier(row, search_terms)
+        if tier == "None":
+            continue
+        row["relevance"] = tier
+        kept.append(row)
+    return kept
+
+
 def fetch_all_sources(
     search_terms: list[str],
     selected_sources: list[str],
@@ -433,6 +481,15 @@ def fetch_all_sources(
                 health_reports.append(health)
             except Exception as exc:
                 health_reports.append(ConnectorHealth(src, "ERROR", 0, 0.0, str(exc)))
+
+    before = len(all_rows)
+    all_rows = _apply_relevance_filter(all_rows, search_terms)
+    dropped = before - len(all_rows)
+    if dropped:
+        health_reports.append(
+            ConnectorHealth("relevance-filter", "OK", dropped, 0.0,
+                            f"Dropped {dropped} rows with no match to the search terms")
+        )
 
     health_reports.sort(key=lambda h: h.source)
     return all_rows, health_reports
