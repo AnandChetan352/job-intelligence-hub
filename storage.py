@@ -31,7 +31,15 @@ def _make_engine() -> Engine:
             url = "postgresql+psycopg://" + url[len("postgres://"):]
         elif url.startswith("postgresql://"):
             url = "postgresql+psycopg://" + url[len("postgresql://"):]
-        return create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2)
+        # Supabase transaction pooler (pgbouncer) breaks psycopg3 prepared
+        # statements -> DuplicatePreparedStatement. Disable auto-prepare.
+        return create_engine(
+            url,
+            pool_pre_ping=True,
+            pool_size=3,
+            max_overflow=2,
+            connect_args={"prepare_threshold": None},
+        )
     return create_engine(f"sqlite:///{DB_PATH}", connect_args={"check_same_thread": False})
 
 
