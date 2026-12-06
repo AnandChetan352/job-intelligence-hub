@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.db
+*.db-journal
+jobs_history.db
+.streamlit/secrets.toml
+auth_config.yaml
+credentials.yaml
+.DS_Store
+.idea/
+.vscode/
