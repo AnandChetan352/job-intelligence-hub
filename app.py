@@ -21,6 +21,8 @@ from enricher import enrich_and_deduplicate
 from fx import FXSnapshot, fetch_fx_to_inr
 from storage import STATUS_OPTIONS, get_engine, init_db, load_recent_jobs, sync_jobs_with_db, update_job_status
 
+APP_VERSION = "1.2.0"
+
 st.set_page_config(
     page_title="Job Intelligence Hub",
     page_icon="💼",
@@ -217,7 +219,7 @@ h_left, h_right = st.columns([3, 1])
 with h_left:
     st.title("💼 Job Intelligence Hub")
     st.caption(
-        "Aggregates openings across job boards, normalizes salaries to INR, "
+        f"v{APP_VERSION} · Aggregates openings across job boards, normalizes salaries to INR, "
         "deduplicates cross-board matches, and tracks your pipeline."
     )
 with h_right:
@@ -283,6 +285,9 @@ with st.sidebar:
         st.session_state.pop("health_reports", None)
         st.session_state.pop("searched", None)
         st.rerun()
+
+    st.divider()
+    st.caption(f"Job Intelligence Hub v{APP_VERSION}")
 
 # ==========================================
 # EXECUTE PIPELINE
