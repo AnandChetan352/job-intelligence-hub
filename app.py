@@ -19,7 +19,10 @@ except Exception:
 from connectors import ALL_CONNECTORS, ConnectorHealth, fetch_all_sources
 from enricher import enrich_and_deduplicate
 from fx import FXSnapshot, fetch_fx_to_inr
-from storage import STATUS_OPTIONS, get_engine, init_db, load_recent_jobs, sync_jobs_with_db, update_job_status
+from storage import (
+    STATUS_OPTIONS, attach_tracker_state, get_engine, init_db,
+    load_recent_jobs, sync_jobs_with_db, update_job_status,
+)
 
 APP_VERSION = "1.2.1"
 
@@ -80,6 +83,8 @@ def require_auth() -> None:
         config.get("options", {}),
     )
     name, auth_status, username = authenticator.login("Login", "main")
+    if auth_status:
+        st.session_state["auth_user"] = username
     if st.session_state.get("authentication_status") is False:
         st.error("Invalid username or password")
     if st.session_state.get("authentication_status") is None:
@@ -91,6 +96,51 @@ def require_auth() -> None:
 
 
 require_auth()
+
+
+# ==========================================
+# OWNER ID — scopes tracker data per user/browser
+# ==========================================
+def get_owner_id() -> str:
+    """Logged-in users get 'user:<name>'; anonymous visitors get a stable
+    per-browser UUID stored in localStorage (falls back to a shared bucket)."""
+    auth_user = st.session_state.get("auth_user")
+    if auth_user:
+        return f"user:{auth_user}"
+    if "anon_uid" in st.session_state:
+        return f"anon:{st.session_state['anon_uid']}"
+
+    import streamlit.components.v1 as components
+
+    uid = components.html(
+        """
+        <script src="https://unpkg.com/streamlit-component-lib@1.1.0/dist/index.js"></script>
+        <script>
+        (function () {
+          var uid = localStorage.getItem('jobhub_uid');
+          if (!uid) {
+            uid = (window.crypto && crypto.randomUUID)
+              ? crypto.randomUUID()
+              : 'u' + Date.now() + Math.random().toString(36).slice(2);
+            localStorage.setItem('jobhub_uid', uid);
+          }
+          if (window.Streamlit) {
+            window.Streamlit.setComponentReady();
+            window.Streamlit.setComponentValue(uid);
+          }
+        })();
+        </script>
+        """,
+        height=0,
+        scrolling=False,
+    )
+    if uid:
+        st.session_state["anon_uid"] = uid
+        return f"anon:{uid}"
+    return "anon:shared"
+
+
+OWNER_ID = get_owner_id()
 
 
 # ==========================================
@@ -320,7 +370,7 @@ if run_btn:
                 proxies=active_proxies,
                 fx_snapshot=fx,
             )
-            df_synced = sync_jobs_with_db(df_enriched)
+            df_synced = sync_jobs_with_db(df_enriched, owner_id=OWNER_ID)
             st.session_state["jobs_df"] = df_synced
             st.session_state["health_reports"] = health_reports
             st.session_state["searched"] = {
@@ -337,6 +387,7 @@ if "jobs_df" not in st.session_state:
     try:
         warm = load_recent_jobs(limit=500)
         if not warm.empty:
+            warm = attach_tracker_state(warm, owner_id=OWNER_ID)
             st.session_state["jobs_df"] = warm
             st.session_state["health_reports"] = []
             st.session_state["warm_start"] = True
@@ -489,7 +540,7 @@ with tab_tracker:
                             label_visibility="collapsed",
                         )
                         if new_status != status and st.button("Save", key=f"sv_{row['job_id']}", width="stretch"):
-                            update_job_status(row["job_id"], new_status, row.get("notes", ""))
+                            update_job_status(row["job_id"], new_status, row.get("notes", ""), owner_id=OWNER_ID)
                             st.session_state["jobs_df"].loc[
                                 st.session_state["jobs_df"]["job_id"] == row["job_id"], "app_status"
                             ] = new_status

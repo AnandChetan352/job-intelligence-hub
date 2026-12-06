@@ -77,6 +77,22 @@ def init_db(engine: Engine | None = None) -> None:
             )
             """
         ))
+        # Per-user application tracker. Job catalog rows are shared; tracker
+        # state (status/notes/first-seen) is scoped by owner_id so multiple
+        # users don't see each other's pipeline.
+        conn.execute(text(
+            """
+            CREATE TABLE IF NOT EXISTS job_tracker (
+                owner_id TEXT NOT NULL,
+                job_id TEXT NOT NULL,
+                app_status TEXT DEFAULT 'New',
+                notes TEXT DEFAULT '',
+                first_seen_utc TEXT,
+                updated_utc TEXT,
+                PRIMARY KEY (owner_id, job_id)
+            )
+            """
+        ))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_salary ON jobs(salary_status)"))
         # Lightweight migration for DBs created before the relevance column existed.
@@ -99,8 +115,9 @@ def _clean(v):
     return v
 
 
-def sync_jobs_with_db(df: pd.DataFrame, engine: Engine | None = None) -> pd.DataFrame:
-    """Upserts scraped jobs and attaches is_new / app_status / notes columns."""
+def sync_jobs_with_db(df: pd.DataFrame, owner_id: str = "anonymous", engine: Engine | None = None) -> pd.DataFrame:
+    """Upserts scraped jobs into the shared catalog and attaches per-user
+    is_new / app_status / notes columns from job_tracker."""
     if df.empty:
         return df
 
@@ -123,22 +140,25 @@ def sync_jobs_with_db(df: pd.DataFrame, engine: Engine | None = None) -> pd.Data
         """
     )
 
-    # ON CONFLICT ... DO UPDATE works on both Postgres and SQLite >= 3.24.
     with engine.begin() as conn:
         existing = {
             r[0]: (r[1], r[2])
-            for r in conn.execute(text("SELECT job_id, app_status, notes FROM jobs")).all()
+            for r in conn.execute(
+                text("SELECT job_id, app_status, notes FROM job_tracker WHERE owner_id = :o"),
+                {"o": owner_id},
+            ).all()
         }
 
         is_new_flags, statuses, notes_list = [], [], []
-        params = []
+        tracker_params = []
+        job_params = []
 
         for _, row in df.iterrows():
             jid = row["job_id"]
             rec = {c: _clean(row.get(c)) for c in cols}
             rec["first_seen_utc"] = now
             rec["last_seen_utc"] = now
-            params.append(rec)
+            job_params.append(rec)
 
             if jid in existing:
                 is_new_flags.append(False)
@@ -148,8 +168,19 @@ def sync_jobs_with_db(df: pd.DataFrame, engine: Engine | None = None) -> pd.Data
                 is_new_flags.append(True)
                 statuses.append("New")
                 notes_list.append("")
+                tracker_params.append(
+                    {"o": owner_id, "j": jid, "s": "New", "n": "", "f": now, "u": now}
+                )
 
-        conn.execute(upsert_sql, params)
+        conn.execute(upsert_sql, job_params)
+        if tracker_params:
+            conn.execute(text(
+                """
+                INSERT INTO job_tracker (owner_id, job_id, app_status, notes, first_seen_utc, updated_utc)
+                VALUES (:o, :j, :s, :n, :f, :u)
+                ON CONFLICT (owner_id, job_id) DO NOTHING
+                """
+            ), tracker_params)
 
     out = df.copy()
     out["is_new"] = is_new_flags
@@ -158,15 +189,47 @@ def sync_jobs_with_db(df: pd.DataFrame, engine: Engine | None = None) -> pd.Data
     return out
 
 
-def update_job_status(job_id: str, app_status: str, notes: str, engine: Engine | None = None) -> None:
+def attach_tracker_state(df: pd.DataFrame, owner_id: str = "anonymous", engine: Engine | None = None) -> pd.DataFrame:
+    """Attach per-user app_status / notes / is_new to an already-loaded df
+    (used for warm-start rows that bypass sync_jobs_with_db)."""
+    if df.empty or "job_id" not in df.columns:
+        return df
+    engine = engine or get_engine()
+    init_db(engine)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT job_id, app_status, notes FROM job_tracker WHERE owner_id = :o"),
+            {"o": owner_id},
+        ).all()
+
+    wanted = set(df["job_id"].astype(str))
+    tracker = {
+        str(r[0]): (r[1] or "New", r[2] or "")
+        for r in rows
+        if str(r[0]) in wanted
+    }
+    out = df.copy()
+    out["app_status"] = out["job_id"].astype(str).map(lambda j: tracker.get(j, ("New", ""))[0])
+    out["notes"] = out["job_id"].astype(str).map(lambda j: tracker.get(j, ("New", ""))[1])
+    out["is_new"] = ~out["job_id"].astype(str).isin(tracker.keys())
+    return out
+
+
+def update_job_status(job_id: str, app_status: str, notes: str, owner_id: str = "anonymous", engine: Engine | None = None) -> None:
     engine = engine or get_engine()
     init_db(engine)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE jobs SET app_status = :s, notes = :n, last_seen_utc = :now WHERE job_id = :j"),
-            {"s": app_status, "n": notes, "now": now, "j": job_id},
-        )
+        conn.execute(text(
+            """
+            INSERT INTO job_tracker (owner_id, job_id, app_status, notes, first_seen_utc, updated_utc)
+            VALUES (:o, :j, :s, :n, :f, :u)
+            ON CONFLICT (owner_id, job_id) DO UPDATE SET
+                app_status = excluded.app_status,
+                notes = excluded.notes,
+                updated_utc = excluded.updated_utc
+            """
+        ), {"o": owner_id, "j": job_id, "s": app_status, "n": notes, "f": now, "u": now})
 
 
 def load_recent_jobs(limit: int = 500, engine: Engine | None = None) -> pd.DataFrame:
