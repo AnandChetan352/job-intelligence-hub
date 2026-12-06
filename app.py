@@ -8,6 +8,14 @@ import pandas as pd
 import streamlit as st
 import yaml
 
+# Bridge Streamlit secrets (Community Cloud / HF) into env vars for storage.py & connectors.
+try:
+    for _key in ("DATABASE_URL", "SQLITE_PATH", "PROXIES", "AUTH_CONFIG"):
+        if _key in st.secrets and not os.environ.get(_key):
+            os.environ[_key] = str(st.secrets[_key])
+except Exception:
+    pass
+
 from connectors import ALL_CONNECTORS, ConnectorHealth, fetch_all_sources
 from enricher import enrich_and_deduplicate
 from fx import FXSnapshot, fetch_fx_to_inr
@@ -128,11 +136,13 @@ def run_cached_pipeline(
 def get_secret_proxies() -> list[str]:
     try:
         raw = st.secrets.get("PROXIES", "")
-        if isinstance(raw, list):
-            return [str(p).strip() for p in raw if str(p).strip()]
-        return [line.strip() for line in str(raw).splitlines() if line.strip()]
     except Exception:
-        return []
+        raw = ""
+    if not raw:
+        raw = os.environ.get("PROXIES", "")
+    if isinstance(raw, list):
+        return [str(p).strip() for p in raw if str(p).strip()]
+    return [line.strip() for line in str(raw).splitlines() if line.strip()]
 
 
 def to_excel_bytes(df: pd.DataFrame) -> bytes:
