@@ -21,7 +21,7 @@ from enricher import enrich_and_deduplicate
 from fx import FXSnapshot, fetch_fx_to_inr
 from storage import STATUS_OPTIONS, get_engine, init_db, load_recent_jobs, sync_jobs_with_db, update_job_status
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 
 st.set_page_config(
     page_title="Job Intelligence Hub",
