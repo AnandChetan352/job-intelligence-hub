@@ -76,20 +76,48 @@ Paste the file's contents into the `AUTH_CONFIG` secret on HF Spaces
 ## Company career pages
 
 Tick **Include company career pages** in the sidebar to also scrape the career
-sites of ~75 registered IT companies (`registry/seed.py`). On first run the
-detector fingerprints each company's ATS from its careers page and caches the
-result in the `companies` table; supported ATSs (see below) are then queried
-through their public APIs on every
-search. Detection statuses: `detected` (adapter ready), `unsupported` (known
-ATS, no adapter yet), `no_careers` (nothing found). To add companies, append
-`{"name", "domain", "country"}` entries to `registry/seed.py`.
+sites of registered IT companies. The registry has two sources:
+
+- `registry/seed.py` — ~75 hand-picked companies (`{"name", "domain", "country"}`)
+- `registry/discovery.py` — auto-discovered tenants from **crt.sh**
+  (certificate-transparency subdomain enumeration for Personio, BambooHR,
+  Teamtailor, Recruitee) and the **Common Crawl** URL index (Greenhouse,
+  Lever, Workable, Ashby board slugs). Discovered rows use pseudo-domains
+  like `acme.personio` and are adapter-ready immediately.
+
+Run discovery manually with:
+
+```bash
+python -m registry.discovery            # insert discovered companies
+python -m registry.discovery --dry-run  # count only, no writes
+python -m registry.discovery --limit 500 --skip-cc
+```
+
+On first run the detector fingerprints each hand-seeded company's ATS from its
+careers page and caches the result in the `companies` table; supported ATSs
+(see below) are then queried through their public APIs on every search.
+Detection statuses: `detected` (adapter ready), `unsupported` (known ATS, no
+adapter yet), `no_careers` (nothing found). Stale detections can be retried
+via the **Re-detect career pages** button on the Health tab.
+
+## Scheduled scrapes (GitHub Actions)
+
+`scripts/daily_scrape.py` runs the full pipeline headlessly — same connectors,
+enricher, and storage as the app — so the database stays fresh while the
+Streamlit host sleeps. `.github/workflows/daily_scrape.yml` triggers it daily
+at 03:00 UTC (plus manual `workflow_dispatch`). Search terms rotate across 3
+groups (~4 terms/day) to bound runtime.
+
+Setup: add a repo secret `DATABASE_URL` (your Postgres/Supabase URI). Without
+it the script falls back to a local SQLite file (useless in CI).
 
 ## Project layout
 
 - `app.py` — Streamlit UI (search, explore, kanban tracker, analytics, health)
 - `connectors.py` — job board connectors (JobSpy + REST APIs)
 - `company_connectors.py` — company career-page orchestration
-- `registry/` — company registry, seed list, ATS detector
+- `registry/` — company registry, seed list, ATS detector, tenant discovery
+- `scripts/daily_scrape.py` — headless pipeline for the GitHub Actions cron
 - `ats_adapters/` — per-ATS JSON API adapters
 - `enricher.py` — salary parsing, FX conversion, dedup, skill/seniority inference
 - `fx.py` — live exchange rates to INR

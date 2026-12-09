@@ -46,7 +46,7 @@ def _to_common_row(posting: dict, company: dict, term: str) -> dict[str, Any]:
         "search_query": term,
         "title": posting.get("title", ""),
         "company": company.get("name") or domain,
-        "company_url": f"https://{domain}",
+        "company_url": company.get("career_url") or f"https://{domain}",
         "company_logo": "",
         "company_industry": "",
         "company_rating": None,
@@ -162,3 +162,40 @@ def fetch_company_careers(
         f"{stats.get('unsupported', 0)} unsupported ATS | {failed} fetch errors",
     ))
     return all_rows, health
+
+
+def redetect_companies(limit: int = 100) -> dict:
+    """Re-probe companies whose detection is stale (no_careers/unsupported).
+
+    Runs detector.detect_company for up to ``limit`` companies and updates
+    the companies table. Returns a small summary dict for the UI.
+    """
+    companies = [
+        c for c in store.list_companies()
+        if c.get("detection_status") in ("no_careers", "unsupported", "unknown")
+        and not (c.get("ats") and c.get("ats_tenant"))
+    ][:limit]
+    before = store.coverage_stats()
+
+    def _probe(c):
+        try:
+            det = detector.detect_company(c["domain"])
+            store.update_detection(
+                c["domain"], ats=det["ats"], ats_tenant=det["tenant"],
+                career_url=det["career_url"], status=det["status"],
+            )
+            return det["status"]
+        except Exception:
+            return "error"
+
+    statuses: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        for status in pool.map(_probe, companies):
+            statuses[status] = statuses.get(status, 0) + 1
+
+    return {
+        "probed": len(companies),
+        "results": statuses,
+        "before": before,
+        "after": store.coverage_stats(),
+    }
