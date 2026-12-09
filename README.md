@@ -24,6 +24,7 @@ live FX rates, deduplicates cross-board matches, and tracks your application pip
 - **Cross-board deduplication** by company+title fingerprint with richest-record merge
 - **Pipeline tracker** — kanban board persisted to Postgres/SQLite
 - **Connector health telemetry** per source per run
+- **Company career pages** — scrapes registered IT companies' own career sites via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters); ATS auto-detected and cached in the `companies` table
 - **Optional auth** via `streamlit-authenticator`
 
 ## Local development
@@ -67,10 +68,24 @@ Paste the file's contents into the `AUTH_CONFIG` secret on HF Spaces
 | `PROXIES` | Proxies for scraping, one per line |
 | `AUTH_CONFIG` | YAML string enabling login (see `init_auth.py`) |
 
+## Company career pages
+
+Tick **Include company career pages** in the sidebar to also scrape the career
+sites of ~75 registered IT companies (`registry/seed.py`). On first run the
+detector fingerprints each company's ATS from its careers page and caches the
+result in the `companies` table; supported ATSs (Greenhouse, Lever, Ashby,
+SmartRecruiters) are then queried through their public JSON APIs on every
+search. Detection statuses: `detected` (adapter ready), `unsupported` (known
+ATS, no adapter yet), `no_careers` (nothing found). To add companies, append
+`{"name", "domain", "country"}` entries to `registry/seed.py`.
+
 ## Project layout
 
 - `app.py` — Streamlit UI (search, explore, kanban tracker, analytics, health)
 - `connectors.py` — job board connectors (JobSpy + REST APIs)
+- `company_connectors.py` — company career-page orchestration
+- `registry/` — company registry, seed list, ATS detector
+- `ats_adapters/` — per-ATS JSON API adapters
 - `enricher.py` — salary parsing, FX conversion, dedup, skill/seniority inference
 - `fx.py` — live exchange rates to INR
 - `storage.py` — Postgres/SQLite persistence layer

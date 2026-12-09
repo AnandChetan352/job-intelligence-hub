@@ -164,6 +164,7 @@ def run_cached_pipeline(
     target_monthly_inr: float,
     proxies: tuple[str, ...],
     fx_snapshot: FXSnapshot,
+    include_company_careers: bool = False,
 ) -> tuple[pd.DataFrame, list[ConnectorHealth]]:
     raw_rows, health = fetch_all_sources(
         search_terms=list(search_terms),
@@ -175,6 +176,7 @@ def run_cached_pipeline(
         hours_old=hours_old,
         fetch_descriptions=fetch_descriptions,
         proxies=list(proxies),
+        include_company_careers=include_company_careers,
     )
     enriched = enrich_and_deduplicate(
         raw_jobs=raw_rows,
@@ -297,6 +299,23 @@ with st.sidebar:
         default=DEFAULT_SOURCES,
     )
 
+    include_company_careers = st.checkbox(
+        "Include company career pages",
+        value=True,
+        help="Scrapes registered IT companies' own career pages via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters). First run detects each company's ATS; results are cached in the DB.",
+    )
+    try:
+        from registry import store as registry_store
+        _stats = registry_store.coverage_stats()
+        if _stats:
+            st.caption(
+                f"Career pages: **{_stats.get('detected', 0)}** adapter-ready · "
+                f"{_stats.get('unsupported', 0)} unsupported ATS · "
+                f"{_stats.get('no_careers', 0)} no careers found"
+            )
+    except Exception:
+        pass
+
     st.divider()
     st.header("Salary Target (INR)")
     target_mode = st.radio("Target input", ["Monthly (₹)", "Annual (LPA)"], horizontal=True)
@@ -369,6 +388,7 @@ if run_btn:
                 target_monthly_inr=float(target_monthly_inr),
                 proxies=active_proxies,
                 fx_snapshot=fx,
+                include_company_careers=include_company_careers,
             )
             df_synced = sync_jobs_with_db(df_enriched, owner_id=OWNER_ID)
             st.session_state["jobs_df"] = df_synced

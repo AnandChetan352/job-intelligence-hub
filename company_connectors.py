@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+import time
+from typing import Any
+
+from ats_adapters import ADAPTERS
+from connectors import ConnectorHealth
+from registry import detector, seed, store
+
+MAX_WORKERS = 6
+
+
+def ensure_seeded(engine=None) -> None:
+    store.seed_companies(seed.SEED_COMPANIES, engine=engine)
+
+
+def _matches_terms(posting: dict, terms_lower: list[str]) -> str | None:
+    """Return the first search term found in the posting, else None."""
+    blob = " ".join(
+        str(posting.get(k) or "")
+        for k in ("title", "description", "location", "department")
+    ).lower()
+    for term in terms_lower:
+        if term and term in blob:
+            return term
+    return None
+
+
+def _posted_within(posting: dict, hours_old: int | None) -> bool:
+    if not hours_old:
+        return True
+    raw = str(posting.get("posted_at") or "")[:10]
+    try:
+        posted = datetime.strptime(raw, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except Exception:
+        return True  # unparseable dates are kept
+    return posted >= datetime.now(timezone.utc) - timedelta(hours=hours_old)
+
+
+def _to_common_row(posting: dict, company: dict, term: str) -> dict[str, Any]:
+    domain = company["domain"]
+    return {
+        "source": f"careers:{company.get('ats') or 'unknown'}",
+        "search_query": term,
+        "title": posting.get("title", ""),
+        "company": company.get("name") or domain,
+        "company_url": f"https://{domain}",
+        "company_logo": "",
+        "company_industry": "",
+        "company_rating": None,
+        "location": posting.get("location", ""),
+        "is_remote": posting.get("is_remote"),
+        "job_type": posting.get("employment_type", ""),
+        "seniority": "",
+        "experience": "",
+        "min_salary": None,
+        "max_salary": None,
+        "currency": None,
+        "interval": None,
+        "salary_text": "",
+        "date_posted": str(posting.get("posted_at") or "")[:10],
+        "expiry_date": "",
+        "job_url": posting.get("url", ""),
+        "apply_url": posting.get("apply_url") or posting.get("url", ""),
+        "description": posting.get("description", ""),
+        "tags": [posting["department"]] if posting.get("department") else [],
+        "timezone_info": "",
+        "visa_sponsorship": False,
+    }
+
+
+def _resolve_detection(company: dict) -> dict:
+    """Return detection info, using the DB cache or running the detector."""
+    if company.get("ats") and company.get("ats_tenant"):
+        return {
+            "ats": company["ats"],
+            "tenant": company["ats_tenant"],
+            "career_url": company.get("career_url"),
+            "status": company.get("detection_status") or "detected",
+        }
+    detected = detector.detect_company(company["domain"])
+    store.update_detection(
+        company["domain"],
+        ats=detected["ats"],
+        ats_tenant=detected["tenant"],
+        career_url=detected["career_url"],
+        status=detected["status"],
+    )
+    return detected
+
+
+def _fetch_one_company(
+    company: dict,
+    terms_lower: list[str],
+    results_per_query: int,
+    hours_old: int | None,
+) -> tuple[list[dict[str, Any]], ConnectorHealth]:
+    t0 = time.perf_counter()
+    label = f"careers:{company['domain']}"
+    try:
+        det = _resolve_detection(company)
+        ats = det.get("ats")
+        tenant = det.get("tenant")
+        if not ats or ats not in ADAPTERS or not tenant:
+            status = "WARNING" if det.get("status") == "unsupported" else "OK"
+            return [], ConnectorHealth(
+                label, status, 0, round(time.perf_counter() - t0, 2),
+                f"{det.get('status', 'unknown')}: {ats or 'no ATS'}",
+            )
+
+        postings = ADAPTERS[ats].fetch_jobs(tenant)
+        rows = []
+        for p in postings:
+            term = _matches_terms(p, terms_lower)
+            if term is None:
+                continue
+            if not _posted_within(p, hours_old):
+                continue
+            rows.append(_to_common_row(p, company, term))
+            if len(rows) >= results_per_query:
+                break
+        return rows, ConnectorHealth(
+            label, "OK", len(rows), round(time.perf_counter() - t0, 2),
+            f"{ats}:{tenant} — {len(postings)} postings scanned",
+        )
+    except Exception as exc:
+        return [], ConnectorHealth(label, "ERROR", 0, round(time.perf_counter() - t0, 2), str(exc))
+
+
+def fetch_company_careers(
+    search_terms: list[str],
+    results_per_query: int,
+    hours_old: int | None = None,
+) -> tuple[list[dict[str, Any]], list[ConnectorHealth]]:
+    """Fetch matching jobs from all registered company career pages."""
+    ensure_seeded()
+    companies = store.list_companies()
+    terms_lower = [t.strip().lower() for t in search_terms if t.strip()]
+
+    all_rows: list[dict[str, Any]] = []
+    health: list[ConnectorHealth] = []
+    failed = 0
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {
+            pool.submit(_fetch_one_company, c, terms_lower, results_per_query, hours_old): c
+            for c in companies
+        }
+        for fut in as_completed(futures):
+            rows, h = fut.result()
+            all_rows.extend(rows)
+            health.append(h)
+            if h.status == "ERROR":
+                failed += 1
+
+    stats = store.coverage_stats()
+    health.append(ConnectorHealth(
+        "company-careers", "OK", len(all_rows), 0.0,
+        f"{len(companies)} companies | {stats.get('detected', 0)} adapter-ready | "
+        f"{stats.get('unsupported', 0)} unsupported ATS | {failed} fetch errors",
+    ))
+    return all_rows, health
