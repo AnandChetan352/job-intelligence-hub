@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -21,13 +20,7 @@ from connectors import ALL_CONNECTORS, fetch_all_sources  # noqa: E402
 from enricher import enrich_and_deduplicate  # noqa: E402
 from fx import fetch_fx_to_inr  # noqa: E402
 from storage import sync_jobs_with_db  # noqa: E402
-
-# Rotated daily: day-of-year % 3 picks one group (~4 terms per run).
-SEARCH_TERM_GROUPS = [
-    [".NET MAUI", "React Native", "Data Scientist", "Backend Engineer"],
-    ["DevOps", "Product Manager", "QA Engineer", "Flutter"],
-    ["Python Developer", "Java Developer", "ML Engineer", "Full Stack"],
-]
+import term_scheduler  # noqa: E402
 
 RESULTS_PER_QUERY = 10
 OWNER_ID = "system-cron"
@@ -77,7 +70,7 @@ def _debug_term_stats() -> None:
 
 
 def main() -> int:
-    group = SEARCH_TERM_GROUPS[date.today().timetuple().tm_yday % len(SEARCH_TERM_GROUPS)]
+    group = term_scheduler.pick_group()
     print(f"Search terms today: {group}", flush=True)
     print(f"[debug] DATABASE_URL set: {bool(os.environ.get('DATABASE_URL'))}", flush=True)
     _debug_snapshot("before scrape")
@@ -109,6 +102,7 @@ def main() -> int:
 
     if not raw_rows:
         print("No jobs returned — nothing to sync.")
+        term_scheduler.record_run(group, [])
         return 0
 
     careers_rows = [r for r in raw_rows if str(r.get("source", "")).startswith("careers:")]
@@ -121,6 +115,7 @@ def main() -> int:
         user_terms=group,
     )
     df_synced = sync_jobs_with_db(df_enriched, owner_id=OWNER_ID)
+    term_scheduler.record_run(group, raw_rows)
     print(f"\nSynced {len(df_synced)} jobs to database (owner={OWNER_ID}).")
     _debug_snapshot("after scrape")
     _debug_term_stats()
