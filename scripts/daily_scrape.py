@@ -17,8 +17,6 @@ from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import pandas as pd  # noqa: E402
-
 from connectors import ALL_CONNECTORS, fetch_all_sources  # noqa: E402
 from enricher import enrich_and_deduplicate  # noqa: E402
 from fx import fetch_fx_to_inr  # noqa: E402
@@ -46,7 +44,7 @@ def main() -> int:
         from fx import FXSnapshot
         fx = FXSnapshot(provider="static-fallback", rates_to_inr={}, updated_utc="")
 
-    df_enriched, health = fetch_all_sources(
+    raw_rows, health = fetch_all_sources(
         search_terms=group,
         selected_sources=list(ALL_CONNECTORS),
         location="India",
@@ -63,10 +61,16 @@ def main() -> int:
     for h in health:
         print(f"  {h.source:<28} {h.status:<7} rows={h.count:<4} {h.latency_sec}s  {h.message[:80]}")
 
-    if df_enriched.empty:
+    if not raw_rows:
         print("No jobs returned — nothing to sync.")
         return 0
 
+    df_enriched = enrich_and_deduplicate(
+        raw_jobs=raw_rows,
+        fx=fx,
+        target_monthly_inr=100_000.0,  # ~12 LPA target for salary_status bucketing
+        user_terms=group,
+    )
     df_synced = sync_jobs_with_db(df_enriched, owner_id=OWNER_ID)
     print(f"\nSynced {len(df_synced)} jobs to database (owner={OWNER_ID}).")
     return 0
