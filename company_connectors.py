@@ -83,6 +83,9 @@ _STALE_TENANT_HINTS = {
 def _tenant_is_stale(ats: str | None, tenant: str | None) -> bool:
     if not ats or not tenant:
         return False
+    # internal-*.icims.com hosts are login portals, not public job boards
+    if ats == "icims" and tenant.startswith("internal-"):
+        return True
     hint = _STALE_TENANT_HINTS.get(ats)
     return bool(hint) and hint not in tenant
 

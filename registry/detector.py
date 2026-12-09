@@ -26,9 +26,10 @@ ATS_SIGNATURES: list[tuple[str, str]] = [
     # falls back to the probed page's own host.
     ("successfactors", r"([a-z0-9][a-z0-9-]*(?:\.jobs\.hr\.cloud\.sap|\.successfactors\.(?:com|eu|ca)))"),
     ("successfactors", r"rmkcdn\.successfactors\.com"),
-    # iCIMS: capture the full host — careers-{tenant}.icims.com is the public
-    # board while {tenant}.icims.com is often the login-gated portal.
-    ("icims", r"((?:careers-|jobs-)?[a-z0-9][a-z0-9-]*\.icims\.com)"),
+    # iCIMS: prefer public careers/jobs hosts — internal-*.icims.com links
+    # are login portals with no public job board.
+    ("icims", r"((?:careers|jobs)-[a-z0-9][a-z0-9-]*\.icims\.com)"),
+    ("icims", r"([a-z0-9][a-z0-9-]*\.icims\.com)"),
     ("jobvite", r"jobs\.jobvite\.com/([A-Za-z0-9_-]+)"),
 ]
 

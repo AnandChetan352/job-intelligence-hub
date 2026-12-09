@@ -246,3 +246,16 @@ def test_daily_slice_rotation():
     # every company covered within ceil(10/4)=3 days
     covered = {c["domain"] for d in (1, 2, 3) for c in _daily_slice(companies, 4, day=d)}
     assert covered == {c["domain"] for c in companies}
+
+
+def test_detector_icims_prefers_careers_host():
+    session = FakeSession({
+        "https://amd.com/careers": FakeResp(
+            "https://amd.com/careers",
+            '<a href="https://internal-amd.icims.com">Staff login</a>'
+            '<a href="https://careers-amd.icims.com/jobs">Jobs</a>',
+        )
+    })
+    result = detector.detect_company("amd.com", session=session)
+    assert result["ats"] == "icims"
+    assert result["tenant"] == "careers-amd.icims.com"
