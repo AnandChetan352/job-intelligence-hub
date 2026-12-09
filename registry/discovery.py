@@ -94,11 +94,14 @@ def _subdomain_tenant(host: str, suffix: str, mode: str = "label") -> str | None
     return prefix if _valid_tenant(prefix) else None
 
 
-def discover_crtsh(session=None, per_ats_limit: int = 5000, delay: float = 1.0) -> dict[str, list[str]]:
+def discover_crtsh(session=None, per_ats_limit: int = 5000, delay: float = 1.0,
+                   ats_filter: set[str] | None = None) -> dict[str, list[str]]:
     """Enumerate tenant slugs via crt.sh for subdomain-based ATSs."""
     session = session or build_session()
     found: dict[str, list[str]] = {}
     for ats, suffix, _, mode in SUBDOMAIN_ATS:
+        if ats_filter and ats not in ats_filter:
+            continue
         tenants: set[str] = set()
         data = None
         for attempt in range(3):
@@ -153,7 +156,8 @@ def _tenant_from_cc_url(url: str, host: str) -> str | None:
     return tenant if _valid_tenant(tenant) else None
 
 
-def discover_commoncrawl(session=None, per_ats_limit: int = 5000) -> dict[str, list[str]]:
+def discover_commoncrawl(session=None, per_ats_limit: int = 5000,
+                         ats_filter: set[str] | None = None) -> dict[str, list[str]]:
     """Extract tenant slugs from Common Crawl's index of ATS board URLs."""
     session = session or build_session()
     index = _latest_cc_index(session)
@@ -162,6 +166,8 @@ def discover_commoncrawl(session=None, per_ats_limit: int = 5000) -> dict[str, l
 
     found: dict[str, list[str]] = {}
     for ats, host, _ in PATH_ATS:
+        if ats_filter and ats not in ats_filter:
+            continue
         tenants: set[str] = set()
         try:
             resp = session.get(
@@ -291,21 +297,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Count candidates without inserting")
     parser.add_argument("--skip-crtsh", action="store_true")
     parser.add_argument("--skip-cc", action="store_true")
+    parser.add_argument("--ats", default="",
+                        help="Comma-separated ATS names to limit discovery (e.g. workday,greenhouse)")
     args = parser.parse_args(argv)
+    ats_filter = {a.strip() for a in args.ats.split(",") if a.strip()} or None
 
     session = build_session()
     total = 0
 
     if not args.skip_crtsh:
         print("crt.sh subdomain enumeration...", file=sys.stderr)
-        crt = discover_crtsh(session, per_ats_limit=args.limit)
+        crt = discover_crtsh(session, per_ats_limit=args.limit, ats_filter=ats_filter)
         n = upsert_discovered(candidates_from_crtsh(crt), dry_run=args.dry_run)
         total += n
         print(f"crt.sh: {n} companies {'would be ' if args.dry_run else ''}inserted", file=sys.stderr)
 
     if not args.skip_cc:
         print("Common Crawl index queries...", file=sys.stderr)
-        cc = discover_commoncrawl(session, per_ats_limit=args.limit)
+        cc = discover_commoncrawl(session, per_ats_limit=args.limit, ats_filter=ats_filter)
         n = upsert_discovered(candidates_from_commoncrawl(cc), dry_run=args.dry_run)
         total += n
         print(f"commoncrawl: {n} companies {'would be ' if args.dry_run else ''}inserted", file=sys.stderr)

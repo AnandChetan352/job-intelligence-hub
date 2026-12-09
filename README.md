@@ -114,6 +114,26 @@ groups (~4 terms/day) to bound runtime.
 Setup: add a repo secret `DATABASE_URL` (your Postgres/Supabase URI). Without
 it the script falls back to a local SQLite file (useless in CI).
 
+Company-careers fetches are capped at `MAX_COMPANY_CAREERS` (default 400,
+env-overridable) per run; the slice rotates daily so every registered
+company is covered over `ceil(N / cap)` days.
+
+## Tenant discovery
+
+`python -m registry.discovery` populates the `companies` table from free
+sources — crt.sh certificate-transparency logs (Personio, BambooHR,
+Teamtailor, Recruitee, SuccessFactors, Workday, iCIMS) and the Common Crawl
+URL index (Greenhouse, Lever, Workable, Ashby). Requires `DATABASE_URL`.
+
+```bash
+python -m registry.discovery --dry-run --limit 500   # preview counts
+python -m registry.discovery --limit 500             # insert tenants
+python -m registry.discovery --ats workday --limit 200  # single ATS first
+```
+
+Start with a modest `--limit`: every `detected` company is fetched by the
+career-pages connector (bounded daily by `MAX_COMPANY_CAREERS` rotation).
+
 ## Project layout
 
 - `app.py` — Streamlit UI (search, explore, kanban tracker, analytics, health)

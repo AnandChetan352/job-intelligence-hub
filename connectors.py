@@ -439,6 +439,7 @@ def fetch_all_sources(
     fetch_descriptions: bool,
     proxies: list[str],
     include_company_careers: bool = False,
+    max_company_careers: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[ConnectorHealth]]:
     """Executes all selected job connectors concurrently with isolated error handling."""
     all_rows: list[dict[str, Any]] = []
@@ -451,7 +452,8 @@ def fetch_all_sources(
             # Lazy import: company_connectors imports ConnectorHealth from here.
             from company_connectors import fetch_company_careers
             futures[pool.submit(
-                fetch_company_careers, search_terms, results_per_query, hours_old
+                fetch_company_careers, search_terms, results_per_query, hours_old,
+                max_company_careers,
             )] = "company_careers"
         for src in selected_sources:
             if src in JOBSPY_BOARDS:
