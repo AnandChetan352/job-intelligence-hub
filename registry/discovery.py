@@ -3,8 +3,9 @@
 Two free sources, no paid APIs:
 
 - crt.sh certificate-transparency logs enumerate subdomains for
-  subdomain-based ATSs (Personio, BambooHR, Teamtailor, Recruitee).
-  The tenant slug IS the ATS tenant — adapter-ready without probing.
+  subdomain-based ATSs (Personio, BambooHR, Teamtailor, Recruitee) and
+  host-based ATSs (SuccessFactors ``*.jobs.hr.cloud.sap``, Workday
+  ``*.myworkdayjobs.com``, iCIMS ``*.icims.com``).
 - Common Crawl's URL index archives board URLs for path-based ATSs
   (Greenhouse, Lever, Workable, Ashby); the first path segment is the tenant.
 
@@ -28,12 +29,18 @@ from urllib.parse import urlparse
 from ats_adapters.common import build_session
 from registry import store
 
-# (ats_name, crt.sh query suffix, board-url template, infra labels to skip)
-SUBDOMAIN_ATS: list[tuple[str, str, str]] = [
-    ("personio", "jobs.personio.de", "https://{tenant}.jobs.personio.de"),
-    ("bamboohr", "bamboohr.com", "https://{tenant}.bamboohr.com/careers"),
-    ("teamtailor", "teamtailor.com", "https://{tenant}.teamtailor.com/jobs"),
-    ("recruitee", "recruitee.com", "https://{tenant}.recruitee.com"),
+# (ats_name, crt.sh query suffix, board-url template, tenant mode)
+# mode "label": tenant is the single subdomain label (acme.jobs.personio.de -> acme)
+# mode "host":  tenant is the full hostname — adapters for Workday /
+#               SuccessFactors / iCIMS need the ATS host itself.
+SUBDOMAIN_ATS: list[tuple[str, str, str, str]] = [
+    ("personio", "jobs.personio.de", "https://{tenant}.jobs.personio.de", "label"),
+    ("bamboohr", "bamboohr.com", "https://{tenant}.bamboohr.com/careers", "label"),
+    ("teamtailor", "teamtailor.com", "https://{tenant}.teamtailor.com/jobs", "label"),
+    ("recruitee", "recruitee.com", "https://{tenant}.recruitee.com", "label"),
+    ("successfactors", "jobs.hr.cloud.sap", "https://{tenant}", "host"),
+    ("workday", "myworkdayjobs.com", "https://{tenant}", "host"),
+    ("icims", "icims.com", "https://{tenant}", "host"),
 ]
 
 # (ats_name, common-crawl host, board-url template)
@@ -64,23 +71,37 @@ def _valid_tenant(slug: str) -> bool:
     return True
 
 
-def _subdomain_tenant(host: str, suffix: str) -> str | None:
-    """Return tenant slug if host is a direct child of the ATS suffix."""
+def _subdomain_tenant(host: str, suffix: str, mode: str = "label") -> str | None:
+    """Extract the ATS tenant from a certificate name.
+
+    ``label`` mode returns the single subdomain label (``acme``);
+    ``host`` mode returns the full hostname (``nvidia.wd5.myworkdayjobs.com``).
+    """
     host = host.strip().lower().lstrip("*.")
     if not host.endswith("." + suffix):
         return None
-    label = host[: -(len(suffix) + 1)]
-    # only one label deep, e.g. acme.jobs.personio.de -> acme
-    if "." in label:
+    prefix = host[: -(len(suffix) + 1)]
+    if not prefix or prefix.startswith(".") or prefix.endswith(".") or ".." in prefix:
         return None
-    return label if _valid_tenant(label) else None
+    first = prefix.split(".")[0]
+    if first in SKIP_LABELS or first.startswith("www"):
+        return None
+    if mode == "host":
+        return host if re.fullmatch(r"[a-z0-9.-]+", host) else None
+    # label mode: only one label deep, e.g. acme.jobs.personio.de -> acme
+    if "." in prefix:
+        return None
+    return prefix if _valid_tenant(prefix) else None
 
 
-def discover_crtsh(session=None, per_ats_limit: int = 5000, delay: float = 1.0) -> dict[str, list[str]]:
+def discover_crtsh(session=None, per_ats_limit: int = 5000, delay: float = 1.0,
+                   ats_filter: set[str] | None = None) -> dict[str, list[str]]:
     """Enumerate tenant slugs via crt.sh for subdomain-based ATSs."""
     session = session or build_session()
     found: dict[str, list[str]] = {}
-    for ats, suffix, _ in SUBDOMAIN_ATS:
+    for ats, suffix, _, mode in SUBDOMAIN_ATS:
+        if ats_filter and ats not in ats_filter:
+            continue
         tenants: set[str] = set()
         data = None
         for attempt in range(3):
@@ -101,7 +122,7 @@ def discover_crtsh(session=None, per_ats_limit: int = 5000, delay: float = 1.0) 
         if data:
             for entry in data:
                 for name in str(entry.get("name_value", "")).splitlines():
-                    t = _subdomain_tenant(name, suffix)
+                    t = _subdomain_tenant(name, suffix, mode)
                     if t:
                         tenants.add(t)
                 if len(tenants) >= per_ats_limit:
@@ -135,7 +156,8 @@ def _tenant_from_cc_url(url: str, host: str) -> str | None:
     return tenant if _valid_tenant(tenant) else None
 
 
-def discover_commoncrawl(session=None, per_ats_limit: int = 5000) -> dict[str, list[str]]:
+def discover_commoncrawl(session=None, per_ats_limit: int = 5000,
+                         ats_filter: set[str] | None = None) -> dict[str, list[str]]:
     """Extract tenant slugs from Common Crawl's index of ATS board URLs."""
     session = session or build_session()
     index = _latest_cc_index(session)
@@ -144,6 +166,8 @@ def discover_commoncrawl(session=None, per_ats_limit: int = 5000) -> dict[str, l
 
     found: dict[str, list[str]] = {}
     for ats, host, _ in PATH_ATS:
+        if ats_filter and ats not in ats_filter:
+            continue
         tenants: set[str] = set()
         try:
             resp = session.get(
@@ -177,8 +201,31 @@ def discover_commoncrawl(session=None, per_ats_limit: int = 5000) -> dict[str, l
     return found
 
 
+_ATS_MODES = {ats: mode for ats, _, _, mode in SUBDOMAIN_ATS}
+_ATS_SUFFIXES = {ats: suffix for ats, suffix, _, _ in SUBDOMAIN_ATS}
+
+
+def _display_name(ats: str, tenant: str) -> str:
+    """Human-friendly company name from a tenant slug or hostname."""
+    if _ATS_MODES.get(ats) == "host":
+        # strip the ATS suffix, take the first label, drop 'careers-' prefix
+        suffix = _ATS_SUFFIXES.get(ats, "")
+        host = tenant[: -(len(suffix) + 1)] if suffix and tenant.endswith("." + suffix) else tenant
+        label = host.split(".")[0]
+        label = re.sub(r"^(careers|jobs|talent)[-_.]", "", label)
+        return _prettify(label)
+    return _prettify(tenant)
+
+
+def _domain_for(ats: str, tenant: str) -> str:
+    """Host-mode tenants are real hostnames — use them directly as the domain."""
+    if _ATS_MODES.get(ats) == "host":
+        return tenant
+    return f"{tenant}.{ats}"
+
+
 def _board_url(ats: str, tenant: str) -> str:
-    for name, suffix, tmpl in SUBDOMAIN_ATS:
+    for name, suffix, tmpl, _mode in SUBDOMAIN_ATS:
         if name == ats:
             return tmpl.format(tenant=tenant)
     for name, host, tmpl in PATH_ATS:
@@ -191,8 +238,8 @@ def candidates_from_crtsh(results: dict[str, list[str]]) -> Iterable[dict[str, A
     for ats, tenants in results.items():
         for tenant in tenants:
             yield {
-                "domain": f"{tenant}.{ats}",
-                "name": _prettify(tenant),
+                "domain": _domain_for(ats, tenant),
+                "name": _display_name(ats, tenant),
                 "ats": ats,
                 "ats_tenant": tenant,
                 "career_url": _board_url(ats, tenant),
@@ -250,21 +297,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Count candidates without inserting")
     parser.add_argument("--skip-crtsh", action="store_true")
     parser.add_argument("--skip-cc", action="store_true")
+    parser.add_argument("--ats", default="",
+                        help="Comma-separated ATS names to limit discovery (e.g. workday,greenhouse)")
     args = parser.parse_args(argv)
+    ats_filter = {a.strip() for a in args.ats.split(",") if a.strip()} or None
 
     session = build_session()
     total = 0
 
     if not args.skip_crtsh:
         print("crt.sh subdomain enumeration...", file=sys.stderr)
-        crt = discover_crtsh(session, per_ats_limit=args.limit)
+        crt = discover_crtsh(session, per_ats_limit=args.limit, ats_filter=ats_filter)
         n = upsert_discovered(candidates_from_crtsh(crt), dry_run=args.dry_run)
         total += n
         print(f"crt.sh: {n} companies {'would be ' if args.dry_run else ''}inserted", file=sys.stderr)
 
     if not args.skip_cc:
         print("Common Crawl index queries...", file=sys.stderr)
-        cc = discover_commoncrawl(session, per_ats_limit=args.limit)
+        cc = discover_commoncrawl(session, per_ats_limit=args.limit, ats_filter=ats_filter)
         n = upsert_discovered(candidates_from_commoncrawl(cc), dry_run=args.dry_run)
         total += n
         print(f"commoncrawl: {n} companies {'would be ' if args.dry_run else ''}inserted", file=sys.stderr)

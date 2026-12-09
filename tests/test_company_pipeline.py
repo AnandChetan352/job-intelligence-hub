@@ -231,3 +231,18 @@ def test_fetch_one_company_filters(monkeypatch):
     assert len(rows) == 1
     assert rows[0]["title"] == "Python Backend"
     assert rows[0]["source"] == "careers:greenhouse"
+
+
+def test_daily_slice_rotation():
+    from company_connectors import _daily_slice
+    companies = [{"domain": f"c{i:03d}.example.com"} for i in range(10)]
+    # no cap -> unchanged
+    assert _daily_slice(companies, None) == companies
+    assert len(_daily_slice(companies, 10)) == 10
+    day1 = _daily_slice(companies, 4, day=1)
+    day2 = _daily_slice(companies, 4, day=2)
+    assert len(day1) == 4 and len(day2) == 4
+    assert day1 != day2  # different slice each day
+    # every company covered within ceil(10/4)=3 days
+    covered = {c["domain"] for d in (1, 2, 3) for c in _daily_slice(companies, 4, day=d)}
+    assert covered == {c["domain"] for c in companies}

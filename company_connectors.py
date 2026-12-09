@@ -148,14 +148,32 @@ def _fetch_one_company(
         return [], ConnectorHealth(label, "ERROR", 0, round(time.perf_counter() - t0, 2), str(exc))
 
 
+def _daily_slice(items: list, max_items: int | None, day: int | None = None) -> list:
+    """Deterministically rotate ``items`` so each day covers a different slice.
+
+    Sorts by domain, then offsets by ``day * max_items`` — over
+    ``ceil(n / max_items)`` days every company is fetched exactly once.
+    """
+    if not max_items or len(items) <= max_items:
+        return items
+    from datetime import date
+    day = date.today().timetuple().tm_yday if day is None else day
+    ordered = sorted(items, key=lambda c: c.get("domain", ""))
+    n = len(ordered)
+    start = (day * max_items) % n
+    return (ordered + ordered)[start:start + max_items]
+
+
 def fetch_company_careers(
     search_terms: list[str],
     results_per_query: int,
     hours_old: int | None = None,
+    max_companies: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[ConnectorHealth]]:
     """Fetch matching jobs from all registered company career pages."""
     ensure_seeded()
-    companies = store.list_companies()
+    all_companies = store.list_companies()
+    companies = _daily_slice(all_companies, max_companies)
     terms_lower = [t.strip().lower() for t in search_terms if t.strip()]
 
     all_rows: list[dict[str, Any]] = []
@@ -175,9 +193,10 @@ def fetch_company_careers(
                 failed += 1
 
     stats = store.coverage_stats()
+    scope = f"{len(companies)}/{len(all_companies)}" if len(companies) != len(all_companies) else str(len(companies))
     health.append(ConnectorHealth(
         "company-careers", "OK", len(all_rows), 0.0,
-        f"{len(companies)} companies | {stats.get('detected', 0)} adapter-ready | "
+        f"{scope} companies | {stats.get('detected', 0)} adapter-ready | "
         f"{stats.get('unsupported', 0)} unsupported ATS | {failed} fetch errors",
     ))
     return all_rows, health

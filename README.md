@@ -81,9 +81,12 @@ sites of registered IT companies. The registry has two sources:
 - `registry/seed.py` — ~75 hand-picked companies (`{"name", "domain", "country"}`)
 - `registry/discovery.py` — auto-discovered tenants from **crt.sh**
   (certificate-transparency subdomain enumeration for Personio, BambooHR,
-  Teamtailor, Recruitee) and the **Common Crawl** URL index (Greenhouse,
+  Teamtailor, Recruitee, plus host-based SuccessFactors
+  `*.jobs.hr.cloud.sap`, Workday `*.myworkdayjobs.com`, and iCIMS
+  `*.icims.com` tenants) and the **Common Crawl** URL index (Greenhouse,
   Lever, Workable, Ashby board slugs). Discovered rows use pseudo-domains
-  like `acme.personio` and are adapter-ready immediately.
+  like `acme.personio` (or the ATS hostname itself for host-based ATSs)
+  and are adapter-ready immediately.
 
 Run discovery manually with:
 
@@ -110,6 +113,26 @@ groups (~4 terms/day) to bound runtime.
 
 Setup: add a repo secret `DATABASE_URL` (your Postgres/Supabase URI). Without
 it the script falls back to a local SQLite file (useless in CI).
+
+Company-careers fetches are capped at `MAX_COMPANY_CAREERS` (default 400,
+env-overridable) per run; the slice rotates daily so every registered
+company is covered over `ceil(N / cap)` days.
+
+## Tenant discovery
+
+`python -m registry.discovery` populates the `companies` table from free
+sources — crt.sh certificate-transparency logs (Personio, BambooHR,
+Teamtailor, Recruitee, SuccessFactors, Workday, iCIMS) and the Common Crawl
+URL index (Greenhouse, Lever, Workable, Ashby). Requires `DATABASE_URL`.
+
+```bash
+python -m registry.discovery --dry-run --limit 500   # preview counts
+python -m registry.discovery --limit 500             # insert tenants
+python -m registry.discovery --ats workday --limit 200  # single ATS first
+```
+
+Start with a modest `--limit`: every `detected` company is fetched by the
+career-pages connector (bounded daily by `MAX_COMPANY_CAREERS` rotation).
 
 ## Project layout
 

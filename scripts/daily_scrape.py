@@ -31,6 +31,9 @@ SEARCH_TERM_GROUPS = [
 
 RESULTS_PER_QUERY = 10
 OWNER_ID = "system-cron"
+# Cap company-careers fetches per run; the slice rotates daily so every
+# discovered company is covered over time without blowing the job timeout.
+MAX_COMPANY_CAREERS = int(os.environ.get("MAX_COMPANY_CAREERS", "400"))
 
 
 def main() -> int:
@@ -55,6 +58,7 @@ def main() -> int:
         fetch_descriptions=False,
         proxies=[],
         include_company_careers=True,
+        max_company_careers=MAX_COMPANY_CAREERS,
     )
 
     print("\nConnector health:")
