@@ -65,6 +65,34 @@ EXP_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Personio-style experience buckets: lt-1, 1-2, 2-5, 5-7, 7-10, 10-15, gt-15
+EXP_BUCKET_PATTERN = re.compile(r"\b(lt|gt)?-?(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\b", re.IGNORECASE)
+
+NOTICE_PERIOD_PATTERN = re.compile(
+    r"(?:notice\s+period|notice)\s*[:\-–]?\s*(\d+\s*(?:day|week|month)s?|immediate|negotiable|serving)"
+    r"|immediate\s+joiner"
+    r"|can\s+join\s+immediately"
+    r"|serving\s+(?:notice|your\s+notice)",
+    re.IGNORECASE,
+)
+
+EDUCATION_PATTERN = re.compile(
+    r"\b(ph\.?d\.?|doctorate|master'?s?|mba|b\.?tech\.?|bachelor'?s?|b\.?e\.?|b\.?sc\.?|m\.?tech\.?|m\.?sc\.?|b\.e\.|higher\s+secondary)\b",
+    re.IGNORECASE,
+)
+
+DEADLINE_PATTERN = re.compile(
+    r"(?:apply\s+by|last\s+date\s+to\s+apply|application\s+deadline|closing\s+date)\s*[:\-–]?\s*([A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
+    re.IGNORECASE,
+)
+
+REQUIRED_SECTION_PATTERN = re.compile(
+    r"(?im)^\s*(?:requirements?|qualifications?|must[-\s]?haves?|what\s+you'?ll\s+need|who\s+you\s+are|skills\s+and\s+experience|minimum\s+qualifications?)\b[^\n]*"
+)
+PREFERRED_SECTION_PATTERN = re.compile(
+    r"(?im)^\s*(?:preferred|nice[-\s]?to[-\s]?have|bonus|plus|ideally|desired)\b[^\n]*"
+)
+
 
 def clean_html_to_text(raw: Any) -> str:
     if raw is None or (isinstance(raw, float) and pd.isna(raw)):
@@ -247,16 +275,188 @@ def infer_employment_type(raw_type: Any, title: str, description: str) -> str:
     return "Unspecified"
 
 
-def extract_experience(raw_exp: Any, text: str) -> tuple[int | None, str]:
+def extract_experience(raw_exp: Any, text: str) -> tuple[int | None, int | None, str]:
+    """Return (min_years, max_years, display_text). Handles ranges like
+    '3-5 years', '5+ years', 'minimum 2 years', and bucket tokens (lt-1, gt-15)."""
     if raw_exp and not pd.isna(raw_exp) and str(raw_exp).strip():
-        m = re.search(r"(\d+)", str(raw_exp))
-        return (int(m.group(1)) if m else None), str(raw_exp).strip()
+        raw = str(raw_exp).strip()
+        m_range = re.search(r"(\d{1,2})\s*[-–]\s*(\d{1,2})", raw)
+        if m_range:
+            lo, hi = int(m_range.group(1)), int(m_range.group(2))
+            return lo, hi, raw
+        m = re.search(r"(\d{1,2})", raw)
+        if m:
+            val = int(m.group(1))
+            if re.search(r"gt|above|over|more than|exceeding", raw.lower()):
+                return val, None, raw
+            if re.search(r"lt|below|under|less than|up to", raw.lower()):
+                return None, val, raw
+            return val, val, raw
+        return None, None, raw
+
     m = EXP_PATTERN.search(text)
     if m:
         lo = int(m.group(1))
         hi = m.group(2)
-        return lo, f"{lo}-{hi} yrs" if hi else f"{lo}+ yrs"
-    return None, ""
+        if hi:
+            return lo, int(hi), f"{lo}-{hi} yrs"
+        if "+" in m.group(0):
+            return lo, None, f"{lo}+ yrs"
+        return lo, lo, f"{lo} yrs"
+
+    # Bucket-style ranges (e.g. Personio "yearsOfExperience: lt-1 / 5-7 / gt-15")
+    if re.search(r"\b(?:years?\s+of\s+)?(?:experience|exp)\b", text[:2000], re.I):
+        m_bucket = EXP_BUCKET_PATTERN.search(text)
+        if m_bucket:
+            prefix = (m_bucket.group(1) or "").lower()
+            lo = m_bucket.group(2)
+            hi = m_bucket.group(3)
+            if lo and hi:
+                return int(lo), int(hi), f"{lo}-{hi} yrs"
+            if prefix == "lt":
+                return None, int(lo), f"<{lo} yrs"
+            if prefix == "gt":
+                return int(lo), None, f">{lo} yrs"
+    return None, None, ""
+
+
+def extract_notice_period(text: str) -> str:
+    m = NOTICE_PERIOD_PATTERN.search(text)
+    if not m:
+        return ""
+    raw = (m.group(1) or "").strip().lower()
+    if not raw:
+        raw = "immediate" if "immediate" in m.group(0).lower() or "immediately" in m.group(0).lower() else "serving notice"
+    return raw[:60]
+
+
+def _section_spans(text: str, pattern: re.Pattern) -> list[tuple[int, int]]:
+    """Return (start, end) char spans for sections introduced by a header regex."""
+    spans = []
+    matches = list(pattern.finditer(text))
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        spans.append((m.start(), min(end, m.start() + 4000)))
+    return spans
+
+
+def extract_required_nice_skills(title: str, description: str, user_terms: list[str]) -> tuple[list[str], list[str]]:
+    """Split catalog skills into must-have vs nice-to-have using JD section structure.
+    Skills found under 'preferred/bonus' headers → nice; elsewhere → must.
+    Falls back to all-must when no preferred section is detected."""
+    blob = f" {title} {description} "
+    catalog = list(dict.fromkeys(COMMON_SKILLS + user_terms))
+    found_skills = [
+        s for s in catalog
+        if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", blob, flags=re.IGNORECASE)
+    ]
+    if not found_skills:
+        return [], []
+
+    preferred_spans = _section_spans(description, PREFERRED_SECTION_PATTERN)
+    if not preferred_spans:
+        return found_skills[:15], []
+
+    must, nice = [], []
+    for skill in found_skills:
+        pat = rf"(?<!\w){re.escape(skill)}(?!\w)"
+        in_preferred = any(
+            re.search(pat, description[p_start:p_end], re.I)
+            for p_start, p_end in preferred_spans
+        )
+        (nice if in_preferred else must).append(skill)
+    return must[:15], nice[:10]
+
+
+def extract_education(text: str) -> str:
+    matches = {m.group(0).lower() for m in EDUCATION_PATTERN.finditer(text)}
+    if not matches:
+        return ""
+    # Prefer the most senior degree mentioned
+    for pref in ("phd", "doctorate", "ph.d", "master", "mba", "m.tech", "m.sc", "bachelor", "b.tech", "b.sc", "b.e", "higher secondary"):
+        for m in matches:
+            if pref in m:
+                return m.title().replace("P.H.D", "PhD").replace("B.E", "B.E").replace("M.B.A", "MBA")
+    return sorted(matches)[0].title()
+
+
+def extract_relocation(text: str, location: str) -> str:
+    if re.search(r"relocation\s+(?:assistance|support|package|allowance)", text, re.I):
+        return "Relocation assistance offered"
+    if re.search(r"willing\s+to\s+relocate|must\s+be\s+willing\s+to\s+relocate|open\s+to\s+relocation", text, re.I):
+        return "Relocation required"
+    if re.search(r"no\s+relocation", text, re.I):
+        return "No relocation"
+    return ""
+
+
+def extract_visa_note(text: str) -> str:
+    if re.search(r"visa\s+sponsorship\s+(?:is\s+)?(?:available|provided|offered)", text, re.I):
+        return "Sponsorship available"
+    if re.search(r"we\s+(?:do\s+not|don't)\s+sponsor|no\s+visa\s+sponsorship|unable\s+to\s+sponsor", text, re.I):
+        return "No sponsorship"
+    if re.search(r"must\s+be\s+(?:legally\s+)?authorized\s+to\s+work|work\s+authorization\s+required|right\s+to\s+work", text, re.I):
+        return "Work authorization required"
+    if re.search(r"citizens?\s+only|us\s+citizens?\s+only|security\s+clearance", text, re.I):
+        return "Citizenship/clearance required"
+    return ""
+
+
+JOB_FUNCTION_BUCKETS: dict[str, tuple[str, ...]] = {
+    "Engineering": ("engineer", "developer", "software", "devops", "sre", "backend", "frontend", "fullstack", "full-stack", "mobile", "ios", "android", "data engineer", "ml engineer", "ai engineer", "platform", "infrastructure", "architect"),
+    "Data & Analytics": ("data scientist", "data analyst", "analytics", "business intelligence", "bi ", "machine learning", "ml ", "ai ", "research scientist"),
+    "Product": ("product manager", "product owner", "program manager", "project manager", "scrum master"),
+    "Design": ("designer", "ux", "ui", "user research", "product design", "graphic"),
+    "Sales & Marketing": ("sales", "marketing", "account executive", "business development", "growth", "seo", "content", "brand", "demand gen"),
+    "Operations": ("operations", "ops ", "supply chain", "logistics", "procurement", "facilities"),
+    "Finance": ("finance", "accountant", "accounting", "financial analyst", "fp&a", "controller", "audit", "treasury"),
+    "HR & People": ("hr ", "human resources", "recruiter", "talent", "people ops", "people operations", "payroll", "learning and development", "l&d"),
+    "Customer Success": ("customer success", "customer support", "support engineer", "customer experience", "cx "),
+    "Legal & Compliance": ("legal", "counsel", "attorney", "compliance", "privacy", "paralegal"),
+    "Executive": ("ceo", "cto", "cfo", "coo", "chief", "vice president", "vp ", "head of", "director", "gm ", "general manager"),
+}
+
+
+def extract_job_function(title: str, text: str) -> str:
+    blob = f"{title} {text[:1500]}".lower()
+    for func, keywords in JOB_FUNCTION_BUCKETS.items():
+        if any(k in blob for k in keywords):
+            return func
+    return ""
+
+
+BENEFIT_PATTERNS: dict[str, str] = {
+    "Health insurance": r"health\s+(?:insurance|coverage|benefits?)",
+    "Dental/Vision": r"(dental|vision)\s+(?:insurance|coverage|benefits?)",
+    "401(k)/Retirement": r"401\(?k\)?|retirement\s+(?:plan|benefits?|savings)|pension",
+    "Equity/Stock": r"equity|stock\s+options?|rsus?|espp",
+    "Remote stipend": r"remote\s+(?:stipend|allowance|budget)|home\s+office\s+(?:stipend|budget|allowance)",
+    "Learning budget": r"learning\s+(?:budget|stipend|allowance)|education\s+(?:budget|assistance|reimbursement)|training\s+budget",
+    "Flexible hours": r"flexible\s+(?:hours|schedule|work)|flextime",
+    "Unlimited PTO": r"unlimited\s+(?:pto|vacation|leave|time\s+off)",
+    "Parental leave": r"parental\s+leave|maternity|paternity",
+    "Wellness": r"wellness\s+(?:program|benefits?|stipend)|gym\s+(?:membership|stipend)",
+    "Relocation": r"relocation\s+(?:assistance|package|support)",
+}
+
+
+def extract_benefits(text: str) -> str:
+    found = [name for name, pat in BENEFIT_PATTERNS.items() if re.search(pat, text, re.I)]
+    return ", ".join(found[:8])
+
+
+def extract_deadline(text: str, date_posted: str) -> str:
+    m = DEADLINE_PATTERN.search(text)
+    if m:
+        return m.group(1).strip()[:40]
+    if date_posted:
+        try:
+            from datetime import datetime, timedelta
+            d = datetime.strptime(date_posted[:10], "%Y-%m-%d")
+            return (d + timedelta(days=30)).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return ""
 
 
 def extract_skills(existing_tags: list[str], title: str, description: str, user_terms: list[str]) -> list[str]:
@@ -349,11 +549,19 @@ def enrich_and_deduplicate(
         else:
             salary_status = "3 - Below Target"
 
-        min_exp_yrs, exp_text = extract_experience(job.get("experience"), desc_text)
+        min_exp_yrs, max_exp_yrs, exp_text = extract_experience(job.get("experience"), desc_text)
         skills = extract_skills(job.get("tags") or [], title, desc_text, user_terms)
+        must_skills, nice_skills = extract_required_nice_skills(title, desc_text, user_terms)
         work_mode = infer_work_mode(job.get("is_remote"), location, title, desc_text)
         seniority = infer_seniority(job.get("seniority"), title)
         emp_type = infer_employment_type(job.get("job_type"), title, desc_text)
+        notice_period = extract_notice_period(desc_text)
+        education = extract_education(desc_text)
+        relocation = extract_relocation(desc_text, location)
+        visa_note = extract_visa_note(desc_text)
+        job_function = extract_job_function(title, desc_text)
+        benefits = extract_benefits(desc_text)
+        apply_deadline = extract_deadline(desc_text, str(job.get("date_posted") or ""))
 
         job_url = str(job.get("job_url") or "").strip()
         apply_url = str(job.get("apply_url") or job_url).strip()
@@ -376,6 +584,16 @@ def enrich_and_deduplicate(
                 "seniority": seniority,
                 "experience_text": exp_text,
                 "min_exp_years": min_exp_yrs,
+                "max_exp_years": max_exp_yrs,
+                "notice_period": notice_period,
+                "must_have_skills": ", ".join(must_skills),
+                "nice_to_have_skills": ", ".join(nice_skills),
+                "education": education,
+                "relocation": relocation,
+                "visa_note": visa_note,
+                "job_function": job_function,
+                "benefits": benefits,
+                "apply_deadline": apply_deadline,
                 "visa_sponsorship": bool(job.get("visa_sponsorship", False)),
                 "skills": ", ".join(skills),
                 "salary_status": salary_status,

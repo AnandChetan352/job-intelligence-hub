@@ -5,7 +5,7 @@ from ats_adapters.common import build_session, get_json
 API = "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs"
 
 
-def fetch_jobs(tenant: str) -> list[dict]:
+def fetch_jobs(tenant: str, terms_lower: list[str] | None = None) -> list[dict]:
     """Greenhouse Job Board API — returns all postings with full content."""
     session = build_session()
     data = get_json(session, API.format(tenant=tenant), params={"content": "true"})

@@ -252,6 +252,34 @@ def show_job_detail(row) -> None:
 
     if row.get("skills"):
         st.markdown(f"**Skills:** {tag_pills(row['skills'], 12)}", unsafe_allow_html=True)
+    if row.get("must_have_skills") or row.get("nice_to_have_skills"):
+        st.markdown("**Requirements:**", unsafe_allow_html=True)
+        if row.get("must_have_skills"):
+            st.markdown(f"Must-have: {tag_pills(row['must_have_skills'], 10)}", unsafe_allow_html=True)
+        if row.get("nice_to_have_skills"):
+            st.markdown(f"Nice-to-have: {tag_pills(row['nice_to_have_skills'], 10)}", unsafe_allow_html=True)
+
+    detail_bits = []
+    if row.get("job_function"):
+        detail_bits.append(f"**Function:** {row['job_function']}")
+    if row.get("min_exp_years") is not None and not pd.isna(row.get("min_exp_years")):
+        max_e = row.get("max_exp_years")
+        max_s = "" if (max_e is None or pd.isna(max_e)) else f"–{int(max_e)}"
+        detail_bits.append(f"**Experience:** {int(row['min_exp_years'])}{max_s}+ yrs")
+    if row.get("notice_period"):
+        detail_bits.append(f"**Notice period:** {row['notice_period']}")
+    if row.get("education"):
+        detail_bits.append(f"**Education:** {row['education']}")
+    if row.get("visa_note"):
+        detail_bits.append(f"**Visa:** {row['visa_note']}")
+    if row.get("relocation"):
+        detail_bits.append(f"**Relocation:** {row['relocation']}")
+    if row.get("apply_deadline"):
+        detail_bits.append(f"**Apply by:** {row['apply_deadline']}")
+    if detail_bits:
+        st.markdown(" · ".join(detail_bits))
+    if row.get("benefits"):
+        st.caption(f"Benefits: {row['benefits']}")
 
     st.markdown("#### Description")
     st.write(row.get("description") or "No description provided. Open the apply link for full details.")
@@ -422,6 +450,12 @@ if "jobs_df" not in st.session_state:
     st.stop()
 
 df: pd.DataFrame = st.session_state["jobs_df"]
+# Guarantee enrichment-v2 columns exist even for warm-start frames loaded
+# before the schema migration ran.
+for _col in ("max_exp_years", "notice_period", "must_have_skills", "nice_to_have_skills",
+             "education", "relocation", "visa_note", "job_function", "benefits", "apply_deadline"):
+    if _col not in df.columns:
+        df[_col] = "" if _col != "max_exp_years" else pd.NA
 health_reports: list[ConnectorHealth] = st.session_state.get("health_reports", [])
 
 if st.session_state.get("warm_start"):
@@ -465,6 +499,26 @@ with tab_explore:
     only_disclosed = f7.checkbox("Salary disclosed only", value=False)
     only_new = f8.checkbox("New only", value=False)
 
+    with st.expander("More filters — experience, notice period, visa, function"):
+        m1, m2, m3, m4 = st.columns(4)
+        exp_min, exp_max = m1.slider("Required experience (yrs)", 0, 15, (0, 15),
+                                     help="Jobs whose required range overlaps this band")
+        sel_emp_type = m2.multiselect("Employment type", sorted(df["employment_type"].fillna("").unique()),
+                                      default=sorted(df["employment_type"].fillna("").unique()))
+        sel_job_func = m3.multiselect("Job function", sorted(df["job_function"].fillna("").replace("", "Unspecified").unique()),
+                                      default=sorted(df["job_function"].fillna("").replace("", "Unspecified").unique()))
+        posted_days = m4.selectbox("Posted within", ["Any time", "7 days", "14 days", "30 days", "60 days"])
+
+        m5, m6, m7, m8 = st.columns(4)
+        sel_notice = m5.multiselect("Notice period", sorted(df["notice_period"].fillna("").unique()),
+                                    default=sorted(df["notice_period"].fillna("").unique()))
+        sel_visa = m6.multiselect("Visa note", sorted(df["visa_note"].fillna("").unique()),
+                                  default=sorted(df["visa_note"].fillna("").unique()))
+        sel_reloc = m7.multiselect("Relocation", sorted(df["relocation"].fillna("").unique()),
+                                   default=sorted(df["relocation"].fillna("").unique()))
+        sel_edu = m8.multiselect("Education", sorted(df["education"].fillna("").unique()),
+                                 default=sorted(df["education"].fillna("").unique()))
+
     rel_series = df["relevance"].fillna("Medium") if "relevance" in df else pd.Series("Medium", index=df.index)
     filtered = df[
         rel_series.isin(sel_relevance)
@@ -474,6 +528,30 @@ with tab_explore:
         & df["source"].isin(sel_sources)
         & df["app_status"].isin(sel_app_status)
     ].copy()
+
+    # Overlap logic: a job fits if its required exp range intersects [exp_min, exp_max].
+    # Jobs with unknown bounds are kept only when the band covers the full slider range.
+    if (exp_min, exp_max) != (0, 15) and "min_exp_years" in filtered:
+        min_ok = filtered["min_exp_years"].isna() | (filtered["min_exp_years"] <= exp_max)
+        max_col = filtered["max_exp_years"] if "max_exp_years" in filtered else pd.Series(pd.NA, index=filtered.index)
+        max_ok = max_col.isna() | (max_col >= exp_min)
+        filtered = filtered[min_ok & max_ok]
+    for col, sel in (("employment_type", sel_emp_type), ("job_function", sel_job_func),
+                     ("notice_period", sel_notice), ("visa_note", sel_visa),
+                     ("relocation", sel_reloc), ("education", sel_edu)):
+        if col in filtered:
+            norm = filtered[col].fillna("")
+            if "job_function" in (col,):
+                norm = norm.replace("", "Unspecified")
+            sel_norm = ["Unspecified" if v == "" and col == "job_function" else v for v in sel]
+            filtered = filtered[norm.isin(sel_norm)]
+    if posted_days != "Any time" and "date_posted" in filtered:
+        try:
+            days = int(posted_days.split()[0])
+            cutoff = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+            filtered = filtered[filtered["date_posted"].fillna("") >= cutoff]
+        except Exception:
+            pass
 
     if only_disclosed:
         filtered = filtered[filtered["est_annual_inr"].notna()]

@@ -14,7 +14,7 @@ def _ms_to_iso(ms: object) -> str:
         return ""
 
 
-def fetch_jobs(tenant: str) -> list[dict]:
+def fetch_jobs(tenant: str, terms_lower: list[str] | None = None) -> list[dict]:
     """Lever Postings API — returns all postings as JSON."""
     session = build_session()
     data = get_json(session, API.format(tenant=tenant), params={"mode": "json"})
