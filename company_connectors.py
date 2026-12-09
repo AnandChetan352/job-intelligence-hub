@@ -86,6 +86,12 @@ def _tenant_is_stale(ats: str | None, tenant: str | None) -> bool:
     # internal-*.icims.com hosts are login portals, not public job boards
     if ats == "icims" and tenant.startswith("internal-"):
         return True
+    # *.successfactors.* infra hosts (performancemanager5, career5, ...) are
+    # asset/portal links, not the careers tenant — force re-probe so the
+    # detector can resolve the real RMK/CSB host (custom domain or
+    # *.jobs.hr.cloud.sap).
+    if ats == "successfactors" and ".successfactors." in tenant:
+        return True
     hint = _STALE_TENANT_HINTS.get(ats)
     return bool(hint) and hint not in tenant
 
