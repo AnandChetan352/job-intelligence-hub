@@ -81,9 +81,12 @@ sites of registered IT companies. The registry has two sources:
 - `registry/seed.py` — ~75 hand-picked companies (`{"name", "domain", "country"}`)
 - `registry/discovery.py` — auto-discovered tenants from **crt.sh**
   (certificate-transparency subdomain enumeration for Personio, BambooHR,
-  Teamtailor, Recruitee) and the **Common Crawl** URL index (Greenhouse,
+  Teamtailor, Recruitee, plus host-based SuccessFactors
+  `*.jobs.hr.cloud.sap`, Workday `*.myworkdayjobs.com`, and iCIMS
+  `*.icims.com` tenants) and the **Common Crawl** URL index (Greenhouse,
   Lever, Workable, Ashby board slugs). Discovered rows use pseudo-domains
-  like `acme.personio` and are adapter-ready immediately.
+  like `acme.personio` (or the ATS hostname itself for host-based ATSs)
+  and are adapter-ready immediately.
 
 Run discovery manually with:
 
