@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from ats_adapters import (
-    ashby, bamboohr, greenhouse, lever, personio,
-    recruitee, smartrecruiters, teamtailor, workable,
+    ashby, bamboohr, greenhouse, icims, lever, personio,
+    recruitee, smartrecruiters, successfactors, teamtailor, workable,
+    workday,
 )
 
 ADAPTERS = {
@@ -15,6 +16,9 @@ ADAPTERS = {
     "teamtailor": teamtailor,
     "bamboohr": bamboohr,
     "recruitee": recruitee,
+    "successfactors": successfactors,
+    "workday": workday,
+    "icims": icims,
 }
 
 SUPPORTED_ATS = tuple(ADAPTERS.keys())

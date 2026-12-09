@@ -82,12 +82,38 @@ def test_detector_unsupported_ats():
     session = FakeSession({
         "https://bigco.com/careers": FakeResp(
             "https://bigco.com/careers",
-            '<a href="https://bigco.wd5.myworkdayjobs.com/bigco">Jobs</a>',
+            '<a href="https://jobs.jobvite.com/bigco">Jobs</a>',
+        )
+    })
+    result = detector.detect_company("bigco.com", session=session)
+    assert result["ats"] == "jobvite"
+    assert result["status"] == "unsupported"
+
+
+def test_detector_workday_captures_host_and_site():
+    session = FakeSession({
+        "https://bigco.com/careers": FakeResp(
+            "https://bigco.com/careers",
+            '<a href="https://bigco.wd5.myworkdayjobs.com/BigcoSite">Jobs</a>',
         )
     })
     result = detector.detect_company("bigco.com", session=session)
     assert result["ats"] == "workday"
-    assert result["status"] == "unsupported"
+    assert result["tenant"] == "bigco.wd5.myworkdayjobs.com/BigcoSite"
+    assert result["status"] == "detected"
+
+
+def test_detector_successfactors_rmkcdn_uses_page_host():
+    session = FakeSession({
+        "https://careers.wipro.com": FakeResp(
+            "https://careers.wipro.com",
+            '<img src="https://rmkcdn.successfactors.com/abc/logo.png">',
+        )
+    })
+    result = detector.detect_company("careers.wipro.com", session=session)
+    assert result["ats"] == "successfactors"
+    assert result["tenant"] == "careers.wipro.com"
+    assert result["status"] == "detected"
 
 
 def test_detector_no_careers():

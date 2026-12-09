@@ -29,7 +29,7 @@ live FX rates, deduplicates cross-board matches, and tracks your application pip
   employment type, job function, education, posted-within-N-days
 - **Pipeline tracker** — kanban board persisted to Postgres/SQLite
 - **Connector health telemetry** per source per run
-- **Company career pages** — scrapes registered IT companies' own career sites via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Personio, Teamtailor, BambooHR, Recruitee); ATS auto-detected and cached in the `companies` table
+- **Company career pages** — scrapes registered IT companies' own career sites via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Personio, Teamtailor, BambooHR, Recruitee, Workday, SuccessFactors, iCIMS); ATS auto-detected and cached in the `companies` table
 - **Optional auth** via `streamlit-authenticator`
 
 ## Local development

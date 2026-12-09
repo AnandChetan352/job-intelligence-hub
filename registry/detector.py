@@ -14,14 +14,22 @@ ATS_SIGNATURES: list[tuple[str, str]] = [
     ("ashby", r"jobs\.ashbyhq\.com/([A-Za-z0-9_-]+)"),
     ("smartrecruiters", r"(?:jobs|careers)\.smartrecruiters\.com/([A-Za-z0-9_-]+)|api\.smartrecruiters\.com/v1/companies/([A-Za-z0-9_-]+)"),
     ("workable", r"apply\.workable\.com/([A-Za-z0-9_-]+)"),
-    ("workday", r"([A-Za-z0-9_-]+)\.wd\d+\.myworkdayjobs\.com|myworkdayjobs\.com/([A-Za-z0-9_-]+)/"),
+    # Workday: capture 'host/site' together — the CXS API needs both.
+    ("workday", r"([a-z0-9][a-z0-9-]*\.wd\d+\.myworkdayjobs\.com/[A-Za-z0-9_-]+)"),
     ("recruitee", r"([A-Za-z0-9_-]+)\.recruitee\.com"),
     ("personio", r"([A-Za-z0-9_-]+)\.jobs\.personio\.[a-z.]+"),
     ("teamtailor", r"([A-Za-z0-9_-]+)\.teamtailor\.com"),
     ("bamboohr", r"([A-Za-z0-9_-]+)\.bamboohr\.com"),
-    ("icims", r"(?:careers-)?([A-Za-z0-9_-]+)\.icims\.com"),
+    # SuccessFactors: tenant is the career-site HOST (custom RMK domains like
+    # careers.wipro.com, *.jobs.hr.cloud.sap, *.successfactors.*). The bare
+    # rmkcdn marker carries no group -> tenant stays empty and detect_company
+    # falls back to the probed page's own host.
+    ("successfactors", r"([a-z0-9][a-z0-9-]*(?:\.jobs\.hr\.cloud\.sap|\.successfactors\.(?:com|eu|ca)))"),
+    ("successfactors", r"rmkcdn\.successfactors\.com"),
+    # iCIMS: capture the full host — careers-{tenant}.icims.com is the public
+    # board while {tenant}.icims.com is often the login-gated portal.
+    ("icims", r"((?:careers-|jobs-)?[a-z0-9][a-z0-9-]*\.icims\.com)"),
     ("jobvite", r"jobs\.jobvite\.com/([A-Za-z0-9_-]+)"),
-    ("successfactors", r"([A-Za-z0-9_-]+)\.successfactors\.(?:com|eu|ca)"),
 ]
 
 # Candidate career-page URLs probed per company domain, in order.
@@ -80,6 +88,11 @@ def detect_company(domain: str, session=None, timeout: int = 12) -> dict[str, An
             haystack = body + "\n" + resp.url
             ats, tenant = _match_signatures(haystack)
             if ats:
+                # SuccessFactors RMK sites on custom domains only leave the
+                # rmkcdn marker in the HTML — the ATS host is the page itself.
+                if ats == "successfactors" and (not tenant or tenant.startswith(("rmkcdn.", "cdn."))):
+                    from urllib.parse import urlparse
+                    tenant = urlparse(resp.url).netloc
                 result.update({
                     "ats": ats,
                     "tenant": tenant or None,
