@@ -24,7 +24,7 @@ from storage import (
     load_recent_jobs, sync_jobs_with_db, update_job_status,
 )
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 st.set_page_config(
     page_title="Job Intelligence Hub",
