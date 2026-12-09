@@ -45,8 +45,9 @@ def test_adapters_registered():
     assert set(SUPPORTED_ATS) == {
         "greenhouse", "lever", "ashby", "smartrecruiters",
         "workable", "personio", "teamtailor", "bamboohr", "recruitee",
+        "successfactors", "workday", "icims",
     }
-    assert len(ADAPTERS) == 9
+    assert len(ADAPTERS) == 12
 
 
 def test_workable_parse(monkeypatch):

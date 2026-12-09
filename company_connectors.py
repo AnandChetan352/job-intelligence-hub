@@ -71,9 +71,28 @@ def _to_common_row(posting: dict, company: dict, term: str) -> dict[str, Any]:
     }
 
 
+# Tenant formats changed for host-based ATSs — cached slug-only tenants from
+# older detections can't drive the new adapters, so force a re-probe.
+_STALE_TENANT_HINTS = {
+    "workday": "myworkdayjobs.com",
+    "icims": "icims.com",
+    "successfactors": ".",
+}
+
+
+def _tenant_is_stale(ats: str | None, tenant: str | None) -> bool:
+    if not ats or not tenant:
+        return False
+    hint = _STALE_TENANT_HINTS.get(ats)
+    return bool(hint) and hint not in tenant
+
+
 def _resolve_detection(company: dict) -> dict:
     """Return detection info, using the DB cache or running the detector."""
-    if company.get("ats") and company.get("ats_tenant"):
+    if (
+        company.get("ats") and company.get("ats_tenant")
+        and not _tenant_is_stale(company.get("ats"), company.get("ats_tenant"))
+    ):
         return {
             "ats": company["ats"],
             "tenant": company["ats_tenant"],
