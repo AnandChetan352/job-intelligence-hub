@@ -90,9 +90,15 @@ def detect_company(domain: str, session=None, timeout: int = 12) -> dict[str, An
             if ats:
                 # SuccessFactors RMK sites on custom domains only leave the
                 # rmkcdn marker in the HTML — the ATS host is the page itself.
-                if ats == "successfactors" and (not tenant or tenant.startswith(("rmkcdn.", "cdn."))):
+                # Priority: rmkcdn marker > empty tenant > matched SF host
+                # (matched hosts can be unrelated asset links like
+                # performancemanager5.successfactors.eu).
+                if ats == "successfactors":
                     from urllib.parse import urlparse
-                    tenant = urlparse(resp.url).netloc
+                    page_host = urlparse(resp.url).netloc
+                    if ("rmkcdn.successfactors.com" in body.lower()
+                            or not tenant or tenant.startswith(("rmkcdn.", "cdn."))):
+                        tenant = page_host
                 result.update({
                     "ats": ats,
                     "tenant": tenant or None,

@@ -20,7 +20,27 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Pre-flight checks
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - <<'EOF'
+          import os, sys
+          print(f"python {sys.version.split()[0]}")
+          print(f"DATABASE_URL set: {bool(os.environ.get('DATABASE_URL'))}")
+          if not os.environ.get("DATABASE_URL"):
+              print("WARNING: DATABASE_URL missing — scrape will write to ephemeral SQLite")
+          EOF
+
       - name: Run daily scrape
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python scripts/daily_scrape.py
+          PYTHONUNBUFFERED: "1"
+        run: python -u scripts/daily_scrape.py
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== Scrape failed — dumping environment diagnostics ==="
+          python -c "import os; print('DATABASE_URL set:', bool(os.environ.get('DATABASE_URL')))" || true
+          echo "(full connector health is printed above in the scrape step log)"

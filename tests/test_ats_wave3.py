@@ -140,3 +140,38 @@ def test_icims_bare_slug_tries_careers_host(monkeypatch):
     monkeypatch.setattr(icims, "build_session", lambda: _Sess())
     rows = icims.fetch_jobs("jaggaer", ["engineer"])
     assert rows and any("careers-jaggaer" in u for u in calls)
+
+
+RMK_SEARCH_HTML = """
+<html><body>
+<table><tbody>
+<tr class="data-row">
+<td class="colTitle" headers="hdrTitle">
+<span class="jobTitle hidden-phone">
+<a href="/job/Berlin-Backend-Engineer/12345/" class="jobTitle-link">Backend Engineer</a>
+</span></td>
+<td class="colLocation hidden-phone"><span class="jobLocation">Berlin, DE</span></td>
+<td class="colDate hidden-phone"><span class="jobDate">Dec 9, 2026</span></td>
+</tr>
+</tbody></table>
+<span class="paginationLabel">Results <b>1 - 1</b> of <b>1</b></span>
+</body></html>"""
+
+
+def test_successfactors_rmk_html_fallback(monkeypatch):
+    """CSB endpoint empty -> legacy RMK /search/ HTML is parsed instead."""
+    class _Sess:
+        def get(self, url, **kw):
+            if "/job/" in url:
+                return _Resp(text='<div itemprop="description"><p>Full JD</p></div>')
+            return _Resp(text=RMK_SEARCH_HTML)
+        def post(self, url, json=None, **kw):
+            return _Resp(payload={"jobSearchResult": []})
+    monkeypatch.setattr(successfactors, "build_session", lambda: _Sess())
+    rows = successfactors.fetch_jobs("careers.example.com", ["engineer"])
+    assert len(rows) == 1
+    assert rows[0]["title"] == "Backend Engineer"
+    assert rows[0]["location"] == "Berlin, DE"
+    assert rows[0]["posted_at"] == "2026-12-09"
+    assert rows[0]["url"].endswith("/job/Berlin-Backend-Engineer/12345/")
+    assert "Full JD" in rows[0]["description"]
