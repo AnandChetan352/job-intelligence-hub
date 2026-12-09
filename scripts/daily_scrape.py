@@ -36,9 +36,51 @@ OWNER_ID = "system-cron"
 MAX_COMPANY_CAREERS = int(os.environ.get("MAX_COMPANY_CAREERS", "400"))
 
 
+def _debug_snapshot(label: str) -> None:
+    """Print registry coverage + ATS breakdown for Actions log debugging."""
+    try:
+        from collections import Counter
+        from company_connectors import ensure_seeded
+        from registry import store as registry_store
+        ensure_seeded()  # no-op if already seeded; makes snapshot meaningful on fresh DBs
+        companies = registry_store.list_companies()
+        by_status = Counter(c.get("detection_status") or "unknown" for c in companies)
+        by_ats = Counter(
+            c.get("ats") or "none"
+            for c in companies
+            if (c.get("detection_status") or "") == "detected"
+        )
+        print(
+            f"[debug] {label}: {len(companies)} companies | "
+            f"status={dict(by_status)} | detected_by_ats={dict(by_ats)}",
+            flush=True,
+        )
+    except Exception as exc:
+        print(f"[debug] {label}: coverage snapshot failed: {exc}", flush=True)
+
+
+def _debug_term_stats() -> None:
+    """Print top terms by rows-per-run if the term_stats table exists."""
+    try:
+        from sqlalchemy import text
+        from storage import get_engine
+        with get_engine().connect() as conn:
+            rows = conn.execute(text(
+                "SELECT term, runs, CAST(rows AS REAL) / NULLIF(runs, 0) AS y "
+                "FROM term_stats ORDER BY y DESC LIMIT 10"
+            )).fetchall()
+        print("[debug] top terms by yield:", flush=True)
+        for term, runs, y in rows:
+            print(f"  {term:<30} runs={runs:<4} yield={y:.1f}", flush=True)
+    except Exception:
+        pass  # table may not exist yet — non-fatal
+
+
 def main() -> int:
     group = SEARCH_TERM_GROUPS[date.today().timetuple().tm_yday % len(SEARCH_TERM_GROUPS)]
     print(f"Search terms today: {group}", flush=True)
+    print(f"[debug] DATABASE_URL set: {bool(os.environ.get('DATABASE_URL'))}", flush=True)
+    _debug_snapshot("before scrape")
 
     try:
         fx = fetch_fx_to_inr()
@@ -69,6 +111,9 @@ def main() -> int:
         print("No jobs returned — nothing to sync.")
         return 0
 
+    careers_rows = [r for r in raw_rows if str(r.get("source", "")).startswith("careers:")]
+    print(f"[debug] raw_rows={len(raw_rows)} (careers={len(careers_rows)})", flush=True)
+
     df_enriched = enrich_and_deduplicate(
         raw_jobs=raw_rows,
         fx=fx,
@@ -77,6 +122,8 @@ def main() -> int:
     )
     df_synced = sync_jobs_with_db(df_enriched, owner_id=OWNER_ID)
     print(f"\nSynced {len(df_synced)} jobs to database (owner={OWNER_ID}).")
+    _debug_snapshot("after scrape")
+    _debug_term_stats()
     return 0
 
 
