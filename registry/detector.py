@@ -34,12 +34,15 @@ ATS_SIGNATURES: list[tuple[str, str]] = [
 ]
 
 # Candidate career-page URLs probed per company domain, in order.
+# Subdomains first: careers./jobs. hosts are far more likely to be the
+# actual ATS tenant than marketing pages that merely link to ATS asset
+# domains (e.g. performancemanager5.successfactors.eu).
 def _candidate_urls(domain: str) -> list[str]:
     return [
-        f"https://{domain}/careers",
-        f"https://{domain}/jobs",
         f"https://careers.{domain}",
         f"https://jobs.{domain}",
+        f"https://{domain}/careers",
+        f"https://{domain}/jobs",
         f"https://{domain}/company/careers",
     ]
 

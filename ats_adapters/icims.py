@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from typing import Any
 from urllib.parse import urljoin
@@ -15,7 +16,7 @@ CARD_RE = re.compile(r'<li class="iCIMS_JobCardItem">(.*?)</li>', re.S)
 def _strip_html(raw: str) -> str:
     text = re.sub(r"<br\s*/?>", "\n", raw or "", flags=re.I)
     text = TAG_RE.sub(" ", text)
-    return re.sub(r"[ \t]+", " ", text).strip()
+    return html.unescape(re.sub(r"[ \t]+", " ", text).strip())
 
 
 def _field(block: str, label: str) -> str:

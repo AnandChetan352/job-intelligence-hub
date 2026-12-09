@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 import time
 from typing import Any
@@ -23,7 +24,7 @@ TOTAL_RE = re.compile(r"of <b>\s*(\d+)\s*</b>")
 def _strip_html(raw: str) -> str:
     text = re.sub(r"<br\s*/?>", "\n", raw or "", flags=re.I)
     text = TAG_RE.sub(" ", text)
-    return re.sub(r"[ \t]+", " ", text).strip()
+    return html.unescape(re.sub(r"[ \t]+", " ", text).strip())
 
 
 def _origin(tenant: str) -> str:
