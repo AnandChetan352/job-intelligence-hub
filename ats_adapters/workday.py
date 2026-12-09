@@ -73,13 +73,26 @@ def fetch_jobs(tenant: str, terms_lower: list[str] | None = None) -> list[dict]:
     postings: list[dict] = []
     offset = 0
     for _ in range(MAX_PAGES):
-        resp = session.post(
-            f"{base}/jobs",
-            json={"appliedFacets": {}, "limit": 20, "offset": offset, "searchText": ""},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        data = None
+        for attempt in range(3):
+            try:
+                resp = session.post(
+                    f"{base}/jobs",
+                    json={"appliedFacets": {}, "limit": 20, "offset": offset, "searchText": ""},
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            except Exception as exc:
+                # Workday throttles aggressively (429) — back off and retry
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status == 429 and attempt < 2:
+                    time.sleep(15 * (attempt + 1))
+                    continue
+                raise
+        if data is None:
+            break
         batch = data.get("jobPostings") or []
         postings.extend(batch)
         total = data.get("total") or 0
