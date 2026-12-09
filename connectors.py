@@ -486,7 +486,12 @@ def fetch_all_sources(
             try:
                 rows, health = fut.result()
                 all_rows.extend(rows)
-                health_reports.append(health)
+                # company_careers returns a list of per-company health records;
+                # board connectors return a single ConnectorHealth.
+                if isinstance(health, list):
+                    health_reports.extend(health)
+                else:
+                    health_reports.append(health)
             except Exception as exc:
                 health_reports.append(ConnectorHealth(src, "ERROR", 0, 0.0, str(exc)))
 

@@ -16,6 +16,9 @@ JOB_COLUMNS = [
     "job_id", "title", "company", "company_logo", "company_url", "company_industry",
     "company_rating", "source", "search_query", "location", "timezone_info",
     "work_mode", "employment_type", "seniority", "experience_text", "min_exp_years",
+    "max_exp_years", "notice_period", "must_have_skills", "nice_to_have_skills",
+    "education", "relocation", "visa_note", "job_function", "benefits",
+    "apply_deadline",
     "visa_sponsorship", "skills", "salary_status", "salary_source", "original_salary",
     "posted_currency", "fx_rate_to_inr", "min_inr_annual", "max_inr_annual",
     "est_annual_inr", "est_monthly_inr", "est_lpa", "date_posted", "expiry_date",
@@ -64,7 +67,12 @@ def init_db(engine: Engine | None = None) -> None:
                 company_industry TEXT, company_rating REAL, source TEXT,
                 search_query TEXT, location TEXT, timezone_info TEXT,
                 work_mode TEXT, employment_type TEXT, seniority TEXT,
-                experience_text TEXT, min_exp_years INTEGER, visa_sponsorship BOOLEAN,
+                experience_text TEXT, min_exp_years INTEGER,
+                max_exp_years INTEGER, notice_period TEXT,
+                must_have_skills TEXT, nice_to_have_skills TEXT,
+                education TEXT, relocation TEXT, visa_note TEXT,
+                job_function TEXT, benefits TEXT, apply_deadline TEXT,
+                visa_sponsorship BOOLEAN,
                 skills TEXT, salary_status TEXT, salary_source TEXT,
                 original_salary TEXT, posted_currency TEXT, fx_rate_to_inr REAL,
                 min_inr_annual REAL, max_inr_annual REAL,
@@ -95,14 +103,28 @@ def init_db(engine: Engine | None = None) -> None:
         ))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_jobs_salary ON jobs(salary_status)"))
-        # Lightweight migration for DBs created before the relevance column existed.
-        if engine.dialect.name == "postgresql":
-            conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS relevance TEXT"))
-        else:
-            try:
-                conn.execute(text("ALTER TABLE jobs ADD COLUMN relevance TEXT"))
-            except Exception:
-                pass  # column already exists
+        # Lightweight migrations for columns added after the initial schema.
+        new_columns = {
+            "relevance": "TEXT",
+            "max_exp_years": "INTEGER",
+            "notice_period": "TEXT",
+            "must_have_skills": "TEXT",
+            "nice_to_have_skills": "TEXT",
+            "education": "TEXT",
+            "relocation": "TEXT",
+            "visa_note": "TEXT",
+            "job_function": "TEXT",
+            "benefits": "TEXT",
+            "apply_deadline": "TEXT",
+        }
+        for col, col_type in new_columns.items():
+            if engine.dialect.name == "postgresql":
+                conn.execute(text(f"ALTER TABLE jobs ADD COLUMN IF NOT EXISTS {col} {col_type}"))
+            else:
+                try:
+                    conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {col} {col_type}"))
+                except Exception:
+                    pass  # column already exists
 
 
 def _clean(v):

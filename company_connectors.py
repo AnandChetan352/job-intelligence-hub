@@ -53,13 +53,13 @@ def _to_common_row(posting: dict, company: dict, term: str) -> dict[str, Any]:
         "location": posting.get("location", ""),
         "is_remote": posting.get("is_remote"),
         "job_type": posting.get("employment_type", ""),
-        "seniority": "",
-        "experience": "",
-        "min_salary": None,
-        "max_salary": None,
-        "currency": None,
-        "interval": None,
-        "salary_text": "",
+        "seniority": posting.get("seniority", ""),
+        "experience": posting.get("experience", ""),
+        "min_salary": posting.get("min_salary"),
+        "max_salary": posting.get("max_salary"),
+        "currency": posting.get("currency"),
+        "interval": posting.get("interval"),
+        "salary_text": posting.get("salary_text", ""),
         "date_posted": str(posting.get("posted_at") or "")[:10],
         "expiry_date": "",
         "job_url": posting.get("url", ""),
@@ -110,7 +110,7 @@ def _fetch_one_company(
                 f"{det.get('status', 'unknown')}: {ats or 'no ATS'}",
             )
 
-        postings = ADAPTERS[ats].fetch_jobs(tenant)
+        postings = ADAPTERS[ats].fetch_jobs(tenant, terms_lower)
         rows = []
         for p in postings:
             term = _matches_terms(p, terms_lower)

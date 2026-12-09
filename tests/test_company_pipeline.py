@@ -189,7 +189,7 @@ def test_fetch_one_company_filters(monkeypatch):
 
     class FakeAdapter:
         @staticmethod
-        def fetch_jobs(tenant):
+        def fetch_jobs(tenant, terms_lower=None):
             return [
                 {"title": "Python Backend", "description": "Django", "location": "IN",
                  "url": "https://x/1", "apply_url": "https://x/1", "posted_at": "2026-12-01",

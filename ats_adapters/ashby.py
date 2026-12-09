@@ -5,7 +5,7 @@ from ats_adapters.common import build_session, get_json
 API = "https://api.ashbyhq.com/posting-api/job-board/{tenant}"
 
 
-def fetch_jobs(tenant: str) -> list[dict]:
+def fetch_jobs(tenant: str, terms_lower: list[str] | None = None) -> list[dict]:
     """Ashby Job Board Posting API — returns all listed postings."""
     session = build_session()
     data = get_json(session, API.format(tenant=tenant))

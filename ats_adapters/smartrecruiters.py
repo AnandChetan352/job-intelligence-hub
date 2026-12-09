@@ -14,7 +14,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
 
-def fetch_jobs(tenant: str) -> list[dict]:
+def fetch_jobs(tenant: str, terms_lower: list[str] | None = None) -> list[dict]:
     """SmartRecruiters Postings API — paginated list of all postings."""
     session = build_session()
     rows = []

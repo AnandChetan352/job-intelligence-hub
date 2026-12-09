@@ -22,9 +22,14 @@ live FX rates, deduplicates cross-board matches, and tracks your application pip
   plausibility checks; hourly/daily/weekly/monthly/LPA normalization
 - **Live FX conversion** to INR (ExchangeRate-API → Frankfurter → static fallback)
 - **Cross-board deduplication** by company+title fingerprint with richest-record merge
+- **JD enrichment** — experience range, notice period, must-have/nice-to-have skills,
+  education, relocation, visa notes, job function, benefits, apply deadline — all
+  extracted with regex from the normalized description (source-agnostic)
+- **Rich filters** — experience-range overlap, notice period, visa, relocation,
+  employment type, job function, education, posted-within-N-days
 - **Pipeline tracker** — kanban board persisted to Postgres/SQLite
 - **Connector health telemetry** per source per run
-- **Company career pages** — scrapes registered IT companies' own career sites via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters); ATS auto-detected and cached in the `companies` table
+- **Company career pages** — scrapes registered IT companies' own career sites via their ATS (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Personio, Teamtailor, BambooHR, Recruitee); ATS auto-detected and cached in the `companies` table
 - **Optional auth** via `streamlit-authenticator`
 
 ## Local development
@@ -73,8 +78,8 @@ Paste the file's contents into the `AUTH_CONFIG` secret on HF Spaces
 Tick **Include company career pages** in the sidebar to also scrape the career
 sites of ~75 registered IT companies (`registry/seed.py`). On first run the
 detector fingerprints each company's ATS from its careers page and caches the
-result in the `companies` table; supported ATSs (Greenhouse, Lever, Ashby,
-SmartRecruiters) are then queried through their public JSON APIs on every
+result in the `companies` table; supported ATSs (see below) are then queried
+through their public APIs on every
 search. Detection statuses: `detected` (adapter ready), `unsupported` (known
 ATS, no adapter yet), `no_careers` (nothing found). To add companies, append
 `{"name", "domain", "country"}` entries to `registry/seed.py`.
