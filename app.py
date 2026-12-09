@@ -16,15 +16,17 @@ try:
 except Exception:
     pass
 
+import company_connectors
 from connectors import ALL_CONNECTORS, ConnectorHealth, fetch_all_sources
 from enricher import enrich_and_deduplicate
 from fx import FXSnapshot, fetch_fx_to_inr
+from registry import store
 from storage import (
     STATUS_OPTIONS, attach_tracker_state, get_engine, init_db,
     load_recent_jobs, sync_jobs_with_db, update_job_status,
 )
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 st.set_page_config(
     page_title="Job Intelligence Hub",
@@ -672,6 +674,29 @@ with tab_analytics:
 # TAB 4: CONNECTOR HEALTH & FX AUDIT
 # ------------------------------------------
 with tab_health:
+    st.subheader("Company Career Pages")
+    try:
+        stats = store.coverage_stats()
+        st.caption(
+            f"**{stats.get('detected', 0)}** adapter-ready · "
+            f"**{stats.get('unsupported', 0)}** unsupported ATS · "
+            f"**{stats.get('no_careers', 0)}** no careers found · "
+            f"**{stats.get('unknown', 0)}** unchecked"
+        )
+        if st.button("Re-detect career pages", help="Re-probe up to 100 companies with stale detection results"):
+            with st.spinner("Re-probing career pages (this can take a minute)..."):
+                summary = company_connectors.redetect_companies(limit=100)
+            st.success(
+                f"Probed {summary['probed']} companies → "
+                + ", ".join(f"{k}: {v}" for k, v in summary["results"].items())
+            )
+            st.caption(
+                f"Coverage: {summary['before'].get('detected', 0)} → {summary['after'].get('detected', 0)} adapter-ready"
+            )
+            st.rerun()
+    except Exception as exc:
+        st.caption(f"Company registry unavailable: {exc}")
+
     st.subheader("Connector Telemetry")
     if health_reports:
         st.dataframe(pd.DataFrame([h.__dict__ for h in health_reports]), width="stretch", hide_index=True)

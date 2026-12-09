@@ -470,10 +470,15 @@ def extract_skills(existing_tags: list[str], title: str, description: str, user_
     return sorted(found)[:15]
 
 
-def make_job_fingerprint(company: str, title: str, url: str) -> str:
+def _norm_loc(location: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (location or "").lower())
+
+
+def make_job_fingerprint(company: str, title: str, url: str, location: str = "") -> str:
     c = re.sub(r"[^a-z0-9]", "", (company or "").lower())
     t = re.sub(r"[^a-z0-9]", "", (title or "").lower())
-    key = f"{c}|{t}" if (c and t) else (url or "").strip().lower()
+    loc = _norm_loc(location)
+    key = f"{c}|{t}|{loc}" if (c and t) else (url or "").strip().lower()
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
@@ -568,7 +573,7 @@ def enrich_and_deduplicate(
 
         enriched_rows.append(
             {
-                "job_id": make_job_fingerprint(company, title, job_url),
+                "job_id": make_job_fingerprint(company, title, job_url, location),
                 "source": str(job.get("source") or "unknown"),
                 "search_query": str(job.get("search_query") or ""),
                 "title": title,
